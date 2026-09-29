@@ -5,7 +5,7 @@ import {
   logoutOtherSession,
   qualifyNationalCode,
 } from '../../lib/mockAuth'
-import { formatJalaliDateLong } from '../../lib/persianDate'
+import { formatApiDateTimeFa, formatJalaliDateLong } from '../../lib/persianDate'
 import { nationalCodesEqual } from '../../../shared/nationalCode'
 import { isNowWithinTehranRange } from '../../../shared/shiftTime'
 import type { LatestShiftLookup, UserProfile } from '../../../shared/types'
@@ -314,13 +314,13 @@ export function LoginGate({
                     {qualifiedProfile.startDateTime && (
                       <p>
                         {t('auth.startDateTime')}:{' '}
-                        <span dir="rtl">{qualifiedProfile.startDateTime}</span>
+                        <span dir="rtl">{formatApiDateTimeFa(qualifiedProfile.startDateTime)}</span>
                       </p>
                     )}
                     {qualifiedProfile.endDateTime && (
                       <p>
                         {t('auth.endDateTime')}:{' '}
-                        <span dir="rtl">{qualifiedProfile.endDateTime}</span>
+                        <span dir="rtl">{formatApiDateTimeFa(qualifiedProfile.endDateTime)}</span>
                       </p>
                     )}
                     {qualifiedProfile.provinceTitle && (
@@ -341,12 +341,14 @@ export function LoginGate({
                     <div className="mt-2 space-y-1 text-xs text-text-secondary">
                       {shiftWindow.start && (
                         <p>
-                          {t('auth.startDateTime')}: <span dir="rtl">{shiftWindow.start}</span>
+                          {t('auth.startDateTime')}:{' '}
+                          <span dir="rtl">{formatApiDateTimeFa(shiftWindow.start)}</span>
                         </p>
                       )}
                       {shiftWindow.end && (
                         <p>
-                          {t('auth.endDateTime')}: <span dir="rtl">{shiftWindow.end}</span>
+                          {t('auth.endDateTime')}:{' '}
+                          <span dir="rtl">{formatApiDateTimeFa(shiftWindow.end)}</span>
                         </p>
                       )}
                     </div>

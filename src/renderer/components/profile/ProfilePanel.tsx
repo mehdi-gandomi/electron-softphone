@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { LoginGate } from '../auth/LoginGate'
 import { ExtensionPicker } from '../auth/ExtensionPicker'
 import { useI18n } from '../../lib/i18n'
+import { formatApiDateTimeFa } from '../../lib/persianDate'
 import { nationalCodesEqual } from '../../../shared/nationalCode'
 import type {
   AuthSession,
@@ -188,8 +189,8 @@ export function ProfilePanel({
           <ProfileRow label={t('auth.lastName')} value={profile.lastName} />
           <ProfileRow label={t('auth.position')} value={profile.position} />
           <ProfileRow label={t('auth.shiftType')} value={profile.shiftHour} />
-          <ProfileRow label={t('auth.startDateTime')} value={profile.startDateTime} />
-          <ProfileRow label={t('auth.endDateTime')} value={profile.endDateTime} />
+          <ProfileRow label={t('auth.startDateTime')} value={formatApiDateTimeFa(profile.startDateTime)} />
+          <ProfileRow label={t('auth.endDateTime')} value={formatApiDateTimeFa(profile.endDateTime)} />
           <ProfileRow label={t('auth.selectedProvince')} value={selectedExtension?.province || ''} />
           <ProfileRow label={t('auth.selectedExtension')} value={selectedExtension?.extension || ''} mono />
         </div>
@@ -255,8 +256,8 @@ export function ProfilePanel({
               <ProfileRow label={t('auth.province')} value={latestShiftLookup.profile.provinceTitle || ''} />
               <ProfileRow label={t('auth.location')} value={latestShiftLookup.profile.branchTitle || ''} />
               <ProfileRow label={t('auth.shiftType')} value={latestShiftLookup.profile.shiftHour} />
-              <ProfileRow label={t('auth.startDateTime')} value={latestShiftLookup.profile.startDateTime} />
-              <ProfileRow label={t('auth.endDateTime')} value={latestShiftLookup.profile.endDateTime} />
+              <ProfileRow label={t('auth.startDateTime')} value={formatApiDateTimeFa(latestShiftLookup.profile.startDateTime)} />
+              <ProfileRow label={t('auth.endDateTime')} value={formatApiDateTimeFa(latestShiftLookup.profile.endDateTime)} />
             </div>
           </div>
         )}

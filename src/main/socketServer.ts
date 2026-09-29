@@ -494,6 +494,13 @@ function ioOptions() {
   }
 }
 
+/** Chrome shows the local-network prompt only after the preflight gets this header. */
+function allowChromeLocalNetwork(io: SocketIoServer): void {
+  io.engine.on('headers', (headers: Record<string, string | string[]>) => {
+    headers['Access-Control-Allow-Private-Network'] = 'true'
+  })
+}
+
 function activeIoServers(): SocketIoServer[] {
   return [httpIo, httpsIo].filter((server): server is SocketIoServer => Boolean(server))
 }
@@ -716,7 +723,14 @@ function attachSocketHandlers(socketServer: SocketIoServer, authToken: string): 
 
 function createHealthHandler() {
   return (req: http.IncomingMessage, res: http.ServerResponse) => {
-    res.setHeader('Access-Control-Allow-Origin', '*')
+    const origin = req.headers.origin
+    if (typeof origin === 'string' && origin.length > 0) {
+      res.setHeader('Access-Control-Allow-Origin', origin)
+      res.setHeader('Vary', 'Origin')
+    } else {
+      res.setHeader('Access-Control-Allow-Origin', '*')
+    }
+    res.setHeader('Access-Control-Allow-Private-Network', 'true')
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS')
     res.setHeader(
       'Access-Control-Allow-Headers',
@@ -841,10 +855,12 @@ export async function startSocketServer(
 
   const opts = ioOptions()
   const nextHttpIo = new SocketIoServer(plain, opts)
+  allowChromeLocalNetwork(nextHttpIo)
   attachSocketHandlers(nextHttpIo, authToken)
   let nextHttpsIo: SocketIoServer | null = null
   if (secure) {
     nextHttpsIo = new SocketIoServer(secure, opts)
+    allowChromeLocalNetwork(nextHttpsIo)
     attachSocketHandlers(nextHttpsIo, authToken)
   }
 
