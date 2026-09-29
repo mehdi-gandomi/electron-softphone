@@ -687,7 +687,7 @@ function resolveScreenPopValue(source: ScreenPopParamSource, call: CallInfo, cus
     case 'caller_name':
       return call.remoteName || ''
     case 'extension':
-      return call.localNumber || ''
+      return call.localNumber || getActiveAccount()?.displayName || getActiveAccount()?.username || ''
     case 'issabel_id':
       return call.issabelId || ''
     case 'call_id':
@@ -773,7 +773,7 @@ function createMockIncomingCall(input: {
     direction: 'inbound',
     remoteNumber: callerId,
     remoteName: String(input.callerName || 'Caller').trim() || 'Caller',
-    localNumber: account?.username || account?.displayName || 'ext',
+    localNumber: account?.displayName || account?.username || 'ext',
     issabelId: String(input.issabelId || `mock-issabel-${now}`).trim(),
     startTime: now,
     answerTime: 0,

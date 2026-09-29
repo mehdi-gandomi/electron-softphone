@@ -35,12 +35,33 @@ const MEDIA_CODECS: Codec[] = ['PCMU', 'PCMA']
 function sipUserFromUriHeader(header: string): string {
   const raw = header.trim()
   if (!raw) return ''
-  const angled = raw.match(/<sip:([^@>;]+)@/i)
-  if (angled) return angled[1]
-  const bare = raw.match(/sip:([^@>;]+)@/i)
-  if (bare) return bare[1]
+  const angled = raw.match(/<(?:sip|sips):([^@>;]+)@/i)
+  if (angled) return decodeURIComponent(angled[1])
+  const bare = raw.match(/(?:sip|sips):([^@>;]+)@/i)
+  if (bare) return decodeURIComponent(bare[1])
   const tel = raw.match(/<tel:([^>;]+)>/i)
   if (tel) return tel[1].replace(/\s+/g, '')
+  return ''
+}
+
+function looksLikeIpv4(value: string): boolean {
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value.trim())
+}
+
+function isUsablePhoneUser(value: string): boolean {
+  const user = value.trim()
+  if (!user) return false
+  if (looksLikeIpv4(user)) return false
+  const lower = user.toLowerCase()
+  if (lower === 'anonymous' || lower === 'unknown' || lower === 'restricted') return false
+  return true
+}
+
+function firstSipUser(headers: string[]): string {
+  for (const header of headers) {
+    const user = sipUserFromUriHeader(header)
+    if (isUsablePhoneUser(user)) return user
+  }
   return ''
 }
 
@@ -441,7 +462,7 @@ export class SipEngine extends EventEmitter {
       direction: 'outbound',
       remoteNumber: number,
       remoteName: '',
-      localNumber: a.username,
+      localNumber: a.displayName || a.username,
       issabelId: '',
       startTime: Date.now(),
       answerTime: 0,
@@ -1347,13 +1368,19 @@ export class SipEngine extends EventEmitter {
 
     const paiHeader = getHeader(msg, 'p-asserted-identity') || ''
     const rpidHeader = getHeader(msg, 'remote-party-id') || ''
-    const remoteUser =
-      sipUserFromUriHeader(paiHeader) ||
-      sipUserFromUriHeader(rpidHeader) ||
-      sipUserFromUriHeader(fromHeader) ||
-      rinfo.address
+    const diversionHeader = getHeader(msg, 'diversion') || ''
+    const remoteUser = firstSipUser([paiHeader, rpidHeader, fromHeader, diversionHeader])
     const displayNameMatch = fromHeader.match(/"([^"]+)"/)
     const remoteName = displayNameMatch ? displayNameMatch[1] : remoteUser
+    const toUser = sipUserFromUriHeader(toHeader)
+    const localNumber =
+      (this.account?.displayName && isUsablePhoneUser(this.account.displayName)
+        ? this.account.displayName
+        : '') ||
+      (this.account?.username && isUsablePhoneUser(this.account.username)
+        ? this.account.username
+        : '') ||
+      (isUsablePhoneUser(toUser) ? toUser : '')
 
     let remoteRtpPort = 0
     let remoteRtpAddress = rinfo.address
@@ -1378,7 +1405,7 @@ export class SipEngine extends EventEmitter {
       direction: 'inbound',
       remoteNumber: remoteUser,
       remoteName: remoteName,
-      localNumber: this.account?.username || '',
+      localNumber,
       issabelId,
       startTime: Date.now(),
       answerTime: 0,

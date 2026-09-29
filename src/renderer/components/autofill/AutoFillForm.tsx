@@ -1,12 +1,59 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useCallStore } from '../../stores/callStore'
 import { useI18n } from '../../lib/i18n'
+import type { AppSettings, CallInfo } from '../../../shared/types'
+
+function looksLikeIpv4(value: string): boolean {
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value.trim())
+}
+
+function displayNumber(value?: string): string {
+  const raw = (value || '').trim()
+  if (!raw || looksLikeIpv4(raw)) return ''
+  return raw
+}
+
+function pickCurrentCall(
+  incoming: CallInfo | null,
+  calls: Map<string, CallInfo>,
+  activeCallId: string | null
+): CallInfo | undefined {
+  if (incoming) return incoming
+  if (activeCallId) {
+    const active = calls.get(activeCallId)
+    if (active && active.state !== 'ended') return active
+  }
+  return Array.from(calls.values())
+    .filter((c) => c.state !== 'ended')
+    .sort((a, b) => b.startTime - a.startTime)[0]
+}
+
+function extensionFromSettings(settings: AppSettings): string {
+  const reserved = settings.userAccess?.reservedExtension?.extension || ''
+  const selected = settings.userAccess?.selectedExtensionId || ''
+  const selectedOk = selected && selected !== '__skipped__' ? selected : ''
+  const accounts = settings.accounts || []
+  const active = accounts.find((a) => a.id === settings.activeAccountId) || accounts[0]
+  return (
+    displayNumber(reserved) ||
+    displayNumber(selectedOk) ||
+    displayNumber(active?.displayName) ||
+    displayNumber(active?.username) ||
+    ''
+  )
+}
 
 export function AutoFillForm() {
   const { t } = useI18n()
+  const incomingCall = useCallStore((s) => s.incomingCall)
+  const activeCallId = useCallStore((s) => s.activeCallId)
   const calls = useCallStore((s) => s.calls)
-  const latestCall = Array.from(calls.values()).sort((a, b) => b.startTime - a.startTime)[0]
+  const call = useMemo(
+    () => pickCurrentCall(incomingCall, calls, activeCallId),
+    [incomingCall, calls, activeCallId]
+  )
 
+  const [savedExtension, setSavedExtension] = useState('')
   const [formData, setFormData] = useState({
     callerId: '',
     extension: '',
@@ -20,16 +67,25 @@ export function AutoFillForm() {
   })
 
   useEffect(() => {
-    if (latestCall) {
-      setFormData((prev) => ({
-        ...prev,
-        callerId: latestCall.remoteNumber,
-        callerName: latestCall.remoteName,
-        extension: latestCall.localNumber,
-        timestamp: new Date(latestCall.startTime).toISOString(),
-      }))
+    let cancelled = false
+    window.api.settings.get().then((value) => {
+      if (cancelled) return
+      setSavedExtension(extensionFromSettings(value as AppSettings))
+    })
+    return () => {
+      cancelled = true
     }
-  }, [latestCall])
+  }, [call?.id, call?.localNumber])
+
+  useEffect(() => {
+    setFormData((prev) => ({
+      ...prev,
+      callerId: displayNumber(call?.remoteNumber),
+      callerName: displayNumber(call?.remoteName),
+      extension: displayNumber(call?.localNumber) || savedExtension,
+      timestamp: call ? new Date(call.startTime).toISOString() : prev.timestamp,
+    }))
+  }, [call, savedExtension])
 
   const updateField = (key: string, value: string) => {
     setFormData((prev) => ({ ...prev, [key]: value }))
@@ -40,11 +96,13 @@ export function AutoFillForm() {
     await window.api.api.sendWebhook('autofill_submit', formData as Record<string, unknown>)
   }
 
+  const filled = Boolean(formData.callerId || formData.extension)
+
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-lg font-semibold text-text">{t('autofill.title')}</h1>
-        {latestCall && (
+        {filled && (
           <span className="text-xs text-success font-mono bg-success/10 px-2 py-1 rounded-lg">
             {t('autofill.autoFilled')}
           </span>

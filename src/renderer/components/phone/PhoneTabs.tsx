@@ -30,13 +30,23 @@ export function PhoneTabs({
   )
 
   useEffect(() => {
+    const reserved = userAccess.reservedExtension?.extension || ''
+    const selected =
+      selectedExtensionId && selectedExtensionId !== '__skipped__' ? selectedExtensionId : ''
+    if (reserved || selected) {
+      setExtension(reserved || selected)
+      return
+    }
     window.api.settings.get().then((s) => {
-      const settings = s as { accounts?: Array<{ id: string; username: string }>; activeAccountId?: string }
+      const settings = s as {
+        accounts?: Array<{ id: string; username: string; displayName?: string }>
+        activeAccountId?: string
+      }
       const accounts = settings.accounts || []
       const active = accounts.find((a) => a.id === settings.activeAccountId) || accounts[0]
-      setExtension(active?.username || '')
+      setExtension(active?.displayName || active?.username || '')
     })
-  }, [sipStatus])
+  }, [sipStatus, selectedExtensionId, userAccess.reservedExtension?.extension])
 
   return (
     <Tabs defaultValue="dialpad" className="h-full flex flex-col" dir={isRtl ? 'rtl' : 'ltr'}>
