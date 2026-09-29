@@ -31,6 +31,19 @@ const CODEC_MAP: Record<string, { id: number; clockRate: number; channels?: numb
 /** Codecs we can actually encode/decode in RTP today */
 const MEDIA_CODECS: Codec[] = ['PCMU', 'PCMA']
 
+/** Caller user from From / PAI / RPID; Issabel often omits angle brackets. */
+function sipUserFromUriHeader(header: string): string {
+  const raw = header.trim()
+  if (!raw) return ''
+  const angled = raw.match(/<sip:([^@>;]+)@/i)
+  if (angled) return angled[1]
+  const bare = raw.match(/sip:([^@>;]+)@/i)
+  if (bare) return bare[1]
+  const tel = raw.match(/<tel:([^>;]+)>/i)
+  if (tel) return tel[1].replace(/\s+/g, '')
+  return ''
+}
+
 export class SipEngine extends EventEmitter {
   private transport: SipTransport
   private account: SipAccount | null = null
@@ -1332,8 +1345,13 @@ export class SipEngine extends EventEmitter {
 
     addLog('info', `Incoming INVITE: callId=${callId} from=${fromHeader}`)
 
-    const fromMatch = fromHeader.match(/<sip:([^@>]+)@([^>]+)>/)
-    const remoteUser = fromMatch ? fromMatch[1] : rinfo.address
+    const paiHeader = getHeader(msg, 'p-asserted-identity') || ''
+    const rpidHeader = getHeader(msg, 'remote-party-id') || ''
+    const remoteUser =
+      sipUserFromUriHeader(paiHeader) ||
+      sipUserFromUriHeader(rpidHeader) ||
+      sipUserFromUriHeader(fromHeader) ||
+      rinfo.address
     const displayNameMatch = fromHeader.match(/"([^"]+)"/)
     const remoteName = displayNameMatch ? displayNameMatch[1] : remoteUser
 

@@ -4,6 +4,13 @@ Release steps: see [RELEASE.md](RELEASE.md).
 
 ---
 
+## 1.0.9
+
+- Overnight and 24-hour shifts stay active until the API end time (for example 08:00 the next day).
+- The 112 form on HTTPS receives incoming calls and nuisance reports (separate Socket.IO on HTTP 3920 and HTTPS 3921).
+- Call time sent to the form is Asia/Tehran wall clock, not UTC.
+- Shift start and end on login and profile are shown in Jalali.
+
 ## 1.0.3
 
 - Login and shift APIs use `user` (SSO) + `member` (person); occupancy is keyed by 10-digit national code.
