@@ -308,3 +308,51 @@ export function getLocalIpToward(destination: string): string {
   }
   return getLocalIp()
 }
+
+/**
+ * Same route lookup as getLocalIpToward, but waits until the UDP socket is
+ * actually connected. On Windows, address() right after connect() throws,
+ * so the sync helper falls back to a guessed NIC. Used only after a SIP
+ * timeout, when the guessed bind address got no reply.
+ */
+export function resolveLocalIpToward(destination: string): Promise<string> {
+  const host = (destination || '').split(':')[0].trim()
+  if (!host || host === '0.0.0.0' || host === '::') {
+    return Promise.resolve(getLocalIp())
+  }
+  if (isLoopbackHost(host)) {
+    return Promise.resolve('127.0.0.1')
+  }
+
+  return new Promise((resolve) => {
+    let settled = false
+    const socket = dgram.createSocket('udp4')
+    let timer: ReturnType<typeof setTimeout>
+    const finish = (ip: string) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      try { socket.close() } catch {}
+      if (ip && ip !== '0.0.0.0' && !isLoopbackHost(ip)) {
+        resolve(ip)
+        return
+      }
+      resolve(getLocalIp())
+    }
+    timer = setTimeout(() => finish(''), 2000)
+    socket.once('error', () => finish(''))
+    socket.once('connect', () => {
+      try {
+        const addr = socket.address() as AddressInfo
+        finish(addr?.address || '')
+      } catch {
+        finish('')
+      }
+    })
+    try {
+      socket.connect(5060, host)
+    } catch {
+      finish('')
+    }
+  })
+}

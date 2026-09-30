@@ -14,6 +14,7 @@ import {
   parseSipUri,
   getLocalIpToward,
   isLoopbackHost,
+  resolveLocalIpToward,
   rewriteViasForResponse,
 } from './helpers'
 import { getHeader, getHeaderAll, type SipMessage } from './message'
@@ -87,6 +88,8 @@ export class SipEngine extends EventEmitter {
   private regServer = ''
   private regServerPort = 5060
   private registered = false
+  /** After a no-response timeout, one retry with the socket on 0.0.0.0. */
+  private anyBindFallbackUsed = false
 
   // Active calls
   private activeCalls = new Map<string, CallInfo>()
@@ -226,6 +229,7 @@ export class SipEngine extends EventEmitter {
     const targetHost = (account.sipProxy || account.sipServer || '').split(':')[0]
     const toward = getLocalIpToward(targetHost)
     this.localIp = toward || getLocalIp()
+    this.anyBindFallbackUsed = false
     this.bindAddress = isLoopbackHost(targetHost) ? '0.0.0.0' : this.localIp
     addLog('info', `Account configured: ${account.username}@${account.sipServer}`)
     addLog('info', `Local IP for signaling/media (toward PBX): ${this.localIp}`)
@@ -286,6 +290,8 @@ export class SipEngine extends EventEmitter {
       await this.transport.send(msg, target.host, target.port)
       this.armRegTimeout()
     } catch (err: any) {
+      const recovered = await this.tryAnyBindFallback(`send failed: ${err.message}`)
+      if (recovered) return
       const errorMessage = `Failed to send REGISTER to ${target.host}:${target.port}: ${err.message}`
       addLog('error', errorMessage)
       this.emit('registration-status', { status: 'failed', expires: 0, errorMessage })
@@ -297,11 +303,52 @@ export class SipEngine extends EventEmitter {
     this.clearRegTimeout()
     this.regTimeout = setTimeout(() => {
       if (this.registered) return
-      const target = this.account ? this.getSignalTarget() : { host: '?', port: 0 }
-      const errorMessage = `No response from SIP server ${target.host}:${target.port} (timeout 12s). Check server address, port, firewall, and UDP connectivity.`
-      addLog('error', errorMessage)
-      this.emit('registration-status', { status: 'failed', expires: 0, errorMessage })
+      void this.onRegTimeout()
     }, 12000)
+  }
+
+  private async onRegTimeout() {
+    if (this.registered) return
+    const target = this.account ? this.getSignalTarget() : { host: '?', port: 0 }
+    const recovered = await this.tryAnyBindFallback(
+      `no response from ${target.host}:${target.port} (timeout 12s)`
+    )
+    if (recovered || this.registered) return
+    const errorMessage = `No response from SIP server ${target.host}:${target.port} (timeout 12s). Check server address, port, firewall, and UDP connectivity.`
+    addLog('error', errorMessage)
+    this.emit('registration-status', { status: 'failed', expires: 0, errorMessage })
+  }
+
+  /**
+   * Some PCs (VPN / multi-homed Windows) drop UDP when the socket is bound to
+   * one guessed NIC. Others work with that bind, so it stays the first try.
+   * On no-response or send failure, rebind to 0.0.0.0 once and register again.
+   * Returns true when a retry was started.
+   */
+  private async tryAnyBindFallback(reason: string): Promise<boolean> {
+    if (this.registered || this.anyBindFallbackUsed || this.bindAddress === '0.0.0.0' || !this.account) {
+      return false
+    }
+    this.anyBindFallbackUsed = true
+    const previous = this.bindAddress
+    const targetHost = (this.account.sipProxy || this.account.sipServer || '').split(':')[0]
+    addLog('info', `SIP failed (${reason}). Retrying with socket bound to 0.0.0.0 (was ${previous}).`)
+    try {
+      const toward = await resolveLocalIpToward(targetHost)
+      if (toward) this.localIp = toward
+      this.bindAddress = '0.0.0.0'
+      addLog('info', `Fallback local IP for Contact/Via: ${this.localIp}`)
+      if (this.transport.isStarted()) {
+        await this.transport.stop()
+      }
+      this.rebuildTransportBoundToLocalIp()
+      await this.transport.start()
+      await this.register()
+      return true
+    } catch (err: any) {
+      addLog('error', `SIP fallback bind failed: ${err.message}`)
+      return false
+    }
   }
 
   private clearRegTimeout() {
