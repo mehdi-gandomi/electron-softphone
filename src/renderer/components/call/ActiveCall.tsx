@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
 import { useCallStore } from '../../stores/callStore'
+import { useHistoryStore } from '../../stores/historyStore'
 import { useI18n } from '../../lib/i18n'
 import { formatDuration } from '../../lib/utils'
 import {
@@ -11,9 +12,12 @@ import {
 
 export function ActiveCall() {
   const calls = useCallStore((s) => s.calls)
-  const activeCall = Array.from(calls.values()).find(
+  const list = Array.from(calls.values())
+  const live = list.find(
     (c) => c.state === 'active' || c.state === 'holding' || c.state === 'connecting' || c.state === 'outgoing' || c.state === 'ringing'
   )
+  const endedNotice = list.find((c) => c.state === 'ended' && c.endReason)
+  const activeCall = live || endedNotice
 
   if (!activeCall) return null
 
@@ -34,6 +38,18 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const answered = call.state === 'active' || call.state === 'holding'
+  const historyRecords = useHistoryStore((s) => s.records)
+  const recentTransferTargets = historyRecords
+    .map((r) => r.number.trim())
+    .filter((n) => n && n !== call.remoteNumber)
+    .filter((n, i, all) => all.indexOf(n) === i)
+    .slice(0, 4)
+
+  useEffect(() => {
+    if (answered) return
+    setShowTransfer(false)
+    setTransferTarget('')
+  }, [answered])
 
   useEffect(() => {
     const onTransfer = (...args: unknown[]) => {
@@ -100,18 +116,22 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
     window.api.sip.hangupCall(call.id)
   }, [call.id])
 
+  const handleDismiss = useCallback(() => {
+    useCallStore.getState().removeCall(call.id)
+  }, [call.id])
+
   const handleDtmf = useCallback((digit: string) => {
     window.api.sip.sendDtmf(call.id, digit)
   }, [call.id])
 
   const handleTransfer = useCallback(() => {
-    if (transferTarget.trim()) {
-      setTransferStatus(t('call.transferring'))
-      window.api.sip.transferCall(call.id, transferTarget.trim())
-      setShowTransfer(false)
-      setTransferTarget('')
-    }
-  }, [call.id, transferTarget, t])
+    const dest = transferTarget.trim()
+    if (!dest || !answered) return
+    setTransferStatus(t('call.transferring'))
+    window.api.sip.transferCall(call.id, dest)
+    setShowTransfer(false)
+    setTransferTarget('')
+  }, [answered, call.id, transferTarget, t])
 
   const handleNuisanceSubmit = useCallback(async () => {
     setNuisanceBusy(true)
@@ -140,7 +160,15 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
     }
   }, [call.id, nuisanceType, t])
 
+  const failed = call.state === 'ended' && !!call.endReason
+  const failLabelKey =
+    call.endReason === 'busy' ? 'call.busy' :
+    call.endReason === 'declined' ? 'call.declined' :
+    call.endReason === 'unavailable' ? 'call.unavailable' :
+    'call.failed'
+
   const stateLabel =
+    failed ? t(failLabelKey) :
     transferStatus ? transferStatus :
     call.state === 'holding' ? t('call.onHold', { duration: formatDuration(duration) }) :
     call.state === 'active' ? formatDuration(duration) :
@@ -160,19 +188,28 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
     >
       <div className="w-[380px] max-w-[92vw] bg-bg-surface emergency-panel rounded-3xl p-6 shadow-2xl animate-scale-in">
         <div className="text-center mb-1">
-          <p className="text-[11px] text-accent font-semibold mb-2">{t('call.activeTitle')}</p>
+          <p className="text-[11px] text-accent font-semibold mb-2">
+            {failed ? t('call.resultTitle') : t('call.activeTitle')}
+          </p>
           <h2 className="text-2xl font-bold text-text tracking-wide" dir="ltr">{call.remoteNumber}</h2>
           {call.remoteName && call.remoteName !== call.remoteNumber && (
             <p className="text-sm text-text-secondary mt-1">{displayName}</p>
           )}
         </div>
-        <p className={`text-center text-sm font-mono mb-6 ${
-          call.state === 'active' ? 'text-success' :
-          call.state === 'holding' ? 'text-warning' :
-          'text-accent'
+        <p className={`text-center mb-1 ${
+          failed && call.endReason === 'busy' ? 'text-lg font-semibold text-warning' :
+          failed ? 'text-lg font-semibold text-error' :
+          call.state === 'active' ? 'text-sm font-mono text-success' :
+          call.state === 'holding' ? 'text-sm font-mono text-warning' :
+          'text-sm font-mono text-accent'
         }`}>
           {stateLabel}
         </p>
+        {failed && call.endReason === 'busy' && (
+          <p className="text-center text-sm text-text-secondary mb-6">{t('call.busyHint')}</p>
+        )}
+        {failed && call.endReason !== 'busy' && <div className="mb-6" />}
+        {!failed && <div className="mb-5" />}
 
         {showDtmf && (
           <div className="mb-5 p-3 bg-bg rounded-xl animate-slide-up border border-border">
@@ -190,8 +227,14 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
           </div>
         )}
 
-        {showTransfer && (
-          <div className="mb-5 p-3 bg-bg rounded-xl animate-slide-up border border-border">
+        {showTransfer && answered && (
+          <form
+            className="mb-5 p-3 bg-bg rounded-xl animate-slide-up border border-border"
+            onSubmit={(e) => {
+              e.preventDefault()
+              handleTransfer()
+            }}
+          >
             <input
               type="text"
               value={transferTarget}
@@ -200,12 +243,38 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
               className="input-field text-sm mb-2"
               autoFocus
               dir="ltr"
+              inputMode="tel"
             />
+            {recentTransferTargets.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                <span className="text-[10px] text-text-muted self-center">{t('call.transferRecent')}</span>
+                {recentTransferTargets.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setTransferTarget(n)}
+                    className="text-[11px] font-mono px-2 py-0.5 rounded-lg border border-border bg-bg-surface-2 text-text-secondary hover:border-accent hover:text-accent"
+                    dir="ltr"
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="flex gap-2">
-              <button onClick={handleTransfer} className="btn-primary text-sm flex-1">{t('call.transfer')}</button>
-              <button onClick={() => setShowTransfer(false)} className="btn-ghost text-sm">{t('call.cancel')}</button>
+              <button
+                type="submit"
+                disabled={!transferTarget.trim()}
+                title={transferTarget.trim() ? undefined : t('call.transferNeedNumber')}
+                className="btn-primary text-sm flex-1 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {t('call.transfer')}
+              </button>
+              <button type="button" onClick={() => setShowTransfer(false)} className="btn-ghost text-sm">
+                {t('call.cancel')}
+              </button>
             </div>
-          </div>
+          </form>
         )}
 
         {showNuisance && answered && (
@@ -256,7 +325,7 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
           </div>
         )}
 
-        <div className={`grid gap-2 mb-5 ${answered ? 'grid-cols-5' : 'grid-cols-4'}`}>
+        {!failed && <div className={`grid gap-2 mb-5 ${answered ? 'grid-cols-5' : 'grid-cols-3'}`}>
           <ControlButton
             active={call.isMuted}
             onClick={handleMute}
@@ -311,24 +380,26 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
               </svg>
             }
           />
-          <ControlButton
-            active={!!transferStatus || showTransfer}
-            onClick={() => {
-              if (transferStatus && !transferStatus.toLowerCase().includes('fail') && !transferStatus.includes('ناموفق')) return
-              setShowTransfer(!showTransfer)
-              setShowDtmf(false)
-              setShowNuisance(false)
-            }}
-            label={t('call.transfer')}
-            icon={
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <polyline points="17 1 21 5 17 9"/>
-                <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
-                <polyline points="7 23 3 19 7 15"/>
-                <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
-              </svg>
-            }
-          />
+          {answered && (
+            <ControlButton
+              active={!!transferStatus || showTransfer}
+              onClick={() => {
+                if (transferStatus && !transferStatus.toLowerCase().includes('fail') && !transferStatus.includes('ناموفق')) return
+                setShowTransfer(!showTransfer)
+                setShowDtmf(false)
+                setShowNuisance(false)
+              }}
+              label={t('call.transfer')}
+              icon={
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <polyline points="17 1 21 5 17 9"/>
+                  <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+                  <polyline points="7 23 3 19 7 15"/>
+                  <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+                </svg>
+              }
+            />
+          )}
           {answered && (
             <ControlButton
               active={showNuisance}
@@ -352,17 +423,23 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
               }
             />
           )}
-        </div>
+        </div>}
 
         <button
-          onClick={handleHangup}
-          className="w-full h-14 rounded-2xl bg-danger hover:bg-danger-hover text-text-inverse font-semibold text-base transition-all duration-200 glow-error active:scale-95 flex items-center justify-center gap-2"
+          onClick={failed ? handleDismiss : handleHangup}
+          className={`w-full h-14 rounded-2xl font-semibold text-base transition-all duration-200 active:scale-95 flex items-center justify-center gap-2 ${
+            failed
+              ? 'bg-bg-surface-2 hover:bg-bg-surface-3 text-text border border-border'
+              : 'bg-danger hover:bg-danger-hover text-text-inverse glow-error'
+          }`}
         >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-            <path d="M10.68 13.31a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 24 20.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07"/>
-            <line x1="1" y1="1" x2="23" y2="23" />
-          </svg>
-          {t('call.hangup')}
+          {!failed && (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <path d="M10.68 13.31a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 24 20.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07"/>
+              <line x1="1" y1="1" x2="23" y2="23" />
+            </svg>
+          )}
+          {failed ? t('call.dismiss') : t('call.hangup')}
         </button>
       </div>
     </div>

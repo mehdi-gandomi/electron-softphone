@@ -83,6 +83,8 @@ export interface CallInfo {
   callId: string
   fromTag: string
   toTag: string
+  /** Set when the PBX rejects the call (busy, declined, …) so the UI can explain it. */
+  endReason?: CallFailReason
 }
 
 // --- Contact ---
@@ -100,7 +102,10 @@ export interface Contact {
 
 // --- Call History ---
 export type CallDirection = 'inbound' | 'outbound'
-export type CallResult = 'answered' | 'missed' | 'rejected' | 'no-answer'
+export type CallResult = 'answered' | 'missed' | 'rejected' | 'no-answer' | 'busy'
+
+/** Why an outbound attempt ended before a normal conversation. */
+export type CallFailReason = 'busy' | 'declined' | 'unavailable' | 'failed'
 
 export interface CallRecord {
   id: string

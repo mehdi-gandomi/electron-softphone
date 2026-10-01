@@ -177,6 +177,11 @@ export function CallHistory() {
                       {t('history.missedBadge')}
                     </span>
                   )}
+                  {record.result === 'busy' && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-warning/15 text-warning text-[9px] font-bold flex-shrink-0">
+                      {t('history.busyBadge')}
+                    </span>
+                  )}
                   {record.recordingPath && (
                     <span className="px-1.5 py-0.5 rounded-full bg-accent/15 text-accent text-[9px] font-bold flex-shrink-0">
                       {t('history.recording')}

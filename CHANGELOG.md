@@ -4,6 +4,10 @@ Release steps: see [RELEASE.md](RELEASE.md).
 
 ---
 
+## 1.0.12
+
+- Blind transfer (REFER) to another Issabel extension from an answered call. The peer must allow transfers. Attended transfer is not included yet.
+
 ## 1.0.9
 
 - Overnight and 24-hour shifts stay active until the API end time (for example 08:00 the next day).

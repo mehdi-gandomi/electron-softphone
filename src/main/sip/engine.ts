@@ -21,7 +21,7 @@ import { getHeader, getHeaderAll, type SipMessage } from './message'
 import { AudioSession } from '../rtp/session'
 import { getSettings } from '../store'
 import { CallRecorder } from '../recording'
-import type { SipAccount, CallInfo, Codec } from '../../shared/types'
+import type { SipAccount, CallInfo, CallFailReason, CallResult, Codec } from '../../shared/types'
 
 const CODEC_MAP: Record<string, { id: number; clockRate: number; channels?: number }> = {
   PCMU: { id: 0, clockRate: 8000 },
@@ -56,6 +56,21 @@ function isUsablePhoneUser(value: string): boolean {
   const lower = user.toLowerCase()
   if (lower === 'anonymous' || lower === 'unknown' || lower === 'restricted') return false
   return true
+}
+
+function classifyCallFailure(
+  statusCode: number,
+  reasonPhrase?: string,
+  reasonHeader?: string
+): CallFailReason {
+  const phrase = `${reasonPhrase || ''} ${reasonHeader || ''}`.toLowerCase()
+  const cause = (reasonHeader || '').match(/cause\s*=\s*(\d+)/i)?.[1]
+  if (statusCode === 486 || statusCode === 600 || cause === '17' || phrase.includes('busy')) {
+    return 'busy'
+  }
+  if (statusCode === 603 || phrase.includes('decline') || phrase.includes('reject')) return 'declined'
+  if (statusCode === 480 || statusCode === 408) return 'unavailable'
+  return 'failed'
 }
 
 function firstSipUser(headers: string[]): string {
@@ -140,6 +155,8 @@ export class SipEngine extends EventEmitter {
     sendHost: string
     sendPort: number
     authAttempted: boolean
+    /** True when we put the call on hold for this REFER and must unhold on failure. */
+    heldForTransfer: boolean
     timeout: ReturnType<typeof setTimeout>
   }>()
 
@@ -921,7 +938,7 @@ export class SipEngine extends EventEmitter {
     })
   }
 
-  private emitCallEnded(callId: string, forcedResult?: 'rejected' | 'missed' | 'no-answer' | 'answered') {
+  private emitCallEnded(callId: string, forcedResult?: CallResult) {
     const call = this.activeCalls.get(callId)
     if (!call) {
       this.emit('call-ended', { callId, duration: 0 })
@@ -929,8 +946,15 @@ export class SipEngine extends EventEmitter {
     }
 
     const answered = call.answerTime > 0
-    let result: 'answered' | 'missed' | 'rejected' | 'no-answer' =
-      forcedResult || (answered ? 'answered' : call.direction === 'inbound' ? 'missed' : 'no-answer')
+    let result: CallResult =
+      forcedResult ||
+      (call.endReason === 'busy'
+        ? 'busy'
+        : answered
+          ? 'answered'
+          : call.direction === 'inbound'
+            ? 'missed'
+            : 'no-answer')
 
     const recordingPath = this.recordingPaths.get(callId)
 
@@ -1147,13 +1171,6 @@ export class SipEngine extends EventEmitter {
     }
 
     const a = this.account
-    const dialog = this.getDialogHeaders(callId)
-    if (!dialog) {
-      addLog('error', `Transfer: no dialog for ${callId}`)
-      this.emit('transfer-status', { callId, status: 'failed', message: 'No dialog' })
-      return
-    }
-
     const dest = target.trim().includes('@')
       ? target.trim()
       : `${target.trim()}@${a.domain || a.sipServer}`
@@ -1163,15 +1180,31 @@ export class SipEngine extends EventEmitter {
       return
     }
 
-    this.clearPendingTransfer(callId)
+    if (this.pendingTransfers.has(callId)) {
+      await this.failTransfer(callId, 'Transfer restarted')
+    }
+
+    const alreadyHeld = call.isOnHold || call.state === 'holding' || call.state === 'held'
+    if (!alreadyHeld) {
+      await this.holdCall(callId)
+    }
+    const afterHold = this.activeCalls.get(callId)
+    const heldForTransfer = !alreadyHeld && Boolean(afterHold?.isOnHold)
+
+    const dialog = this.getDialogHeaders(callId)
+    if (!dialog) {
+      addLog('error', `Transfer: no dialog for ${callId}`)
+      this.emit('transfer-status', { callId, status: 'failed', message: 'No dialog' })
+      if (heldForTransfer) await this.unholdCall(callId)
+      return
+    }
+
     const referCSeq = ++this.callCSeq
-    addLog('info', `Blind transfer call ${callId} to ${dest} (cseq=${referCSeq})`)
+    addLog('info', `Blind transfer call ${callId} to ${dest} (cseq=${referCSeq} held=${heldForTransfer})`)
 
     const timeout = setTimeout(() => {
       if (!this.pendingTransfers.has(callId)) return
-      addLog('error', `Transfer timeout waiting for NOTIFY on ${callId}`)
-      this.clearPendingTransfer(callId)
-      this.emit('transfer-status', { callId, status: 'failed', message: 'Transfer timed out' })
+      void this.failTransfer(callId, 'Transfer timed out')
     }, 45000)
 
     this.pendingTransfers.set(callId, {
@@ -1183,6 +1216,7 @@ export class SipEngine extends EventEmitter {
       sendHost: dialog.sendHost,
       sendPort: dialog.sendPort,
       authAttempted: false,
+      heldForTransfer,
       timeout,
     })
 
@@ -1206,6 +1240,8 @@ export class SipEngine extends EventEmitter {
       'contact': `<sip:${a.username}@${this.localIp}:${this.localSipPort}>`,
       'refer-to': `<sip:${pending.target}>`,
       'referred-by': `<sip:${a.username}@${a.domain || a.sipServer}>`,
+      'event': 'refer',
+      'expires': '60',
       'allow': 'INVITE, ACK, CANCEL, BYE, OPTIONS, INFO, REFER, NOTIFY, UPDATE',
       'supported': 'replaces, timer',
       'content-length': '0',
@@ -1220,7 +1256,7 @@ export class SipEngine extends EventEmitter {
       body: '',
     }
 
-    addLog('info', `Sending REFER to ${pending.sendHost}:${pending.sendPort} Refer-To=<sip:${pending.target}>`)
+    addLog('info', `Sending REFER to ${pending.sendHost}:${pending.sendPort} Event=refer Refer-To=<sip:${pending.target}>`)
     await this.transport.send(msg, pending.sendHost, pending.sendPort)
   }
 
@@ -1229,6 +1265,19 @@ export class SipEngine extends EventEmitter {
     if (pending) {
       clearTimeout(pending.timeout)
       this.pendingTransfers.delete(callId)
+    }
+  }
+
+  private async failTransfer(callId: string, message: string): Promise<void> {
+    const pending = this.pendingTransfers.get(callId)
+    const restoreHold = pending?.heldForTransfer === true
+    this.clearPendingTransfer(callId)
+    addLog('error', `Transfer failed for ${callId}: ${message}`)
+    this.emit('transfer-status', { callId, status: 'failed', message })
+    if (!restoreHold) return
+    const call = this.activeCalls.get(callId)
+    if (call && call.state !== 'ended') {
+      await this.unholdCall(callId)
     }
   }
 
@@ -1315,6 +1364,28 @@ export class SipEngine extends EventEmitter {
       return
     }
 
+    if (method === 'REFER') {
+      addLog('info', `Incoming REFER not implemented — 501 for ${getHeader(msg, 'call-id') || ''}`)
+      const response: SipMessage = {
+        isRequest: false,
+        statusCode: 501,
+        reasonPhrase: 'Not Implemented',
+        headers: {
+          'via': this.responseVia(msg, rinfo),
+          'from': getHeader(msg, 'from') || '',
+          'to': getHeader(msg, 'to') || '',
+          'call-id': getHeader(msg, 'call-id') || '',
+          'cseq': getHeader(msg, 'cseq') || '',
+          'user-agent': 'VoxPhone/1.0',
+          'allow': 'INVITE, ACK, CANCEL, BYE, OPTIONS, INFO, NOTIFY',
+          'content-length': '0',
+        },
+        body: '',
+      }
+      await this.transport.send(response, rinfo.address, rinfo.port)
+      return
+    }
+
     if (method === 'NOTIFY' || method === 'SUBSCRIBE') {
       const callId = getHeader(msg, 'call-id') || ''
       const eventHdr = (getHeader(msg, 'event') || '').toLowerCase()
@@ -1361,10 +1432,7 @@ export class SipEngine extends EventEmitter {
     }
 
     if (sipStatus >= 300) {
-      this.clearPendingTransfer(callId)
-      const reason = `Transfer failed: ${sipStatus}`
-      addLog('error', reason)
-      this.emit('transfer-status', { callId, status: 'failed', message: reason })
+      await this.failTransfer(callId, `Transfer failed: ${sipStatus}`)
       return
     }
 
@@ -1379,8 +1447,7 @@ export class SipEngine extends EventEmitter {
 
     // Subscription ended without an embedded SIP status — often means PBX finished its side
     if (subState.startsWith('terminated') && /reason\s*=\s*noresource|reason\s*=\s*timeout/i.test(subState)) {
-      this.clearPendingTransfer(callId)
-      this.emit('transfer-status', { callId, status: 'failed', message: 'Transfer subscription terminated' })
+      await this.failTransfer(callId, 'Transfer subscription terminated')
     }
   }
 
@@ -1543,6 +1610,16 @@ export class SipEngine extends EventEmitter {
     }
 
     if (!callId) return
+    const byeCall = this.activeCalls.get(callId)
+    const byeReason = getHeader(msg, 'reason') || ''
+    if (
+      byeCall &&
+      byeCall.state !== 'ended' &&
+      classifyCallFailure(0, '', byeReason) === 'busy' &&
+      (!byeCall.answerTime || Date.now() - byeCall.answerTime < 3000)
+    ) {
+      byeCall.endReason = 'busy'
+    }
     if (this.pendingTransfers.has(callId)) {
       this.clearPendingTransfer(callId)
       this.emit('transfer-status', { callId, status: 'complete', message: 'Remote hung up after transfer' })
@@ -1572,8 +1649,9 @@ export class SipEngine extends EventEmitter {
     call.endTime = Date.now()
     call.duration = answered ? Math.floor((call.endTime - call.answerTime) / 1000) : 0
 
-    let result: 'rejected' | 'missed' | 'no-answer' | 'answered' | undefined
-    if (answered) result = 'answered'
+    let result: CallResult | undefined
+    if (call.endReason === 'busy') result = 'busy'
+    else if (answered) result = 'answered'
     else if (call.direction === 'inbound') {
       result = reason?.toLowerCase().includes('cancel') ? 'missed' : 'missed'
     } else {
@@ -1687,9 +1765,7 @@ export class SipEngine extends EventEmitter {
 
     if (statusCode === 401 || statusCode === 407) {
       if (pending.authAttempted || !this.account) {
-        this.clearPendingTransfer(callId)
-        addLog('error', `REFER auth failed for ${callId}`)
-        this.emit('transfer-status', { callId, status: 'failed', message: 'Transfer authentication failed' })
+        await this.failTransfer(callId, 'Transfer authentication failed')
         return
       }
 
@@ -1701,8 +1777,7 @@ export class SipEngine extends EventEmitter {
       const qopRaw = parsed.qop || ''
       const qop = qopRaw.split(/[,\s]+/).includes('auth') ? 'auth' : (qopRaw || undefined)
       if (!nonce || !realm) {
-        this.clearPendingTransfer(callId)
-        this.emit('transfer-status', { callId, status: 'failed', message: 'Invalid REFER auth challenge' })
+        await this.failTransfer(callId, 'Invalid REFER auth challenge')
         return
       }
 
@@ -1739,10 +1814,10 @@ export class SipEngine extends EventEmitter {
     }
 
     // Final failure
-    this.clearPendingTransfer(callId)
-    const reason = `Transfer rejected: ${statusCode} ${msg.reasonPhrase || ''}`.trim()
-    addLog('error', reason)
-    this.emit('transfer-status', { callId, status: 'failed', message: reason })
+    await this.failTransfer(
+      callId,
+      `Transfer rejected: ${statusCode} ${msg.reasonPhrase || ''}`.trim()
+    )
   }
 
   private async handleRegisterResponse(msg: SipMessage, rinfo: { address: string; port: number }) {
@@ -2080,16 +2155,18 @@ export class SipEngine extends EventEmitter {
       return
     }
 
-    // Other error responses (3xx, 4xx, 5xx, 6xx) — not auth challenges
+    // Other error responses (3xx, 4xx, 5xx, 6xx) — not auth challenges.
+    // A 486 after 180 Ringing is the busy signal, not a stale packet.
     if (statusCode >= 300) {
-      if (call.state === 'active' || call.state === 'ringing') {
+      if (call.state === 'active' || call.state === 'holding' || call.state === 'held') {
         addLog('info', `Ignoring late error ${statusCode} for call ${callId} (already ${call.state})`)
         await this.sendInviteAck(msg, callId, rinfo, respCSeq || ctx?.inviteCSeq)
         return
       }
-      addLog('info', `Call ${callId} rejected/failed: ${statusCode} ${msg.reasonPhrase}`)
+      const endReason = classifyCallFailure(statusCode, msg.reasonPhrase, getHeader(msg, 'reason'))
+      addLog('info', `Call ${callId} rejected/failed: ${statusCode} ${msg.reasonPhrase} (${endReason})`)
       await this.sendInviteAck(msg, callId, rinfo, respCSeq || ctx?.inviteCSeq)
-      await this.failCall(callId, `${statusCode} ${msg.reasonPhrase || 'Call failed'}`)
+      await this.failCall(callId, `${statusCode} ${msg.reasonPhrase || 'Call failed'}`, endReason)
     }
   }
 
@@ -2131,15 +2208,22 @@ export class SipEngine extends EventEmitter {
     await this.transport.send(ackMsg, rinfo.address, rinfo.port)
   }
 
-  private async failCall(callId: string, reason: string) {
+  private async failCall(callId: string, reason: string, endReason?: CallFailReason) {
     const call = this.activeCalls.get(callId)
-    if (!call) return
+    if (!call || call.state === 'ended') return
     addLog('error', `Call ${callId} ended: ${reason}`)
     this.stopMedia(callId)
+    if (endReason) call.endReason = endReason
     call.state = 'ended'
     call.endTime = Date.now()
     call.duration = 0
-    this.emitCallEnded(callId, call.direction === 'inbound' ? 'missed' : 'no-answer')
+    const result: CallResult =
+      call.endReason === 'busy'
+        ? 'busy'
+        : call.direction === 'inbound'
+          ? 'missed'
+          : 'no-answer'
+    this.emitCallEnded(callId, result)
   }
 
   private extractDisplayName(fromHeader: string): string {

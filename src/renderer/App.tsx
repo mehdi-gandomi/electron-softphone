@@ -460,7 +460,9 @@ function AppContent() {
         const incoming = useCallStore.getState().incomingCall
         if (incoming?.id === data.callId) setIncomingCall(null)
         closeIncomingCallNotification()
-        setTimeout(() => removeCall(data.callId), 1500)
+        const endedCall = data.call || useCallStore.getState().calls.get(data.callId)
+        const holdMs = endedCall?.endReason ? 5000 : 1500
+        setTimeout(() => removeCall(data.callId), holdMs)
       }
     }
 
