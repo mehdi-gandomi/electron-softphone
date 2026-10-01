@@ -1204,7 +1204,7 @@ export class SipEngine extends EventEmitter {
 
     const timeout = setTimeout(() => {
       if (!this.pendingTransfers.has(callId)) return
-      void this.failTransfer(callId, 'Transfer timed out')
+      void this.failTransfer(callId, 'no_answer')
     }, 45000)
 
     this.pendingTransfers.set(callId, {
@@ -1432,7 +1432,8 @@ export class SipEngine extends EventEmitter {
     }
 
     if (sipStatus >= 300) {
-      await this.failTransfer(callId, `Transfer failed: ${sipStatus}`)
+      const noAnswer = sipStatus === 408 || sipStatus === 480 || sipStatus === 487
+      await this.failTransfer(callId, noAnswer ? 'no_answer' : `Transfer failed: ${sipStatus}`)
       return
     }
 
@@ -1445,9 +1446,8 @@ export class SipEngine extends EventEmitter {
       return
     }
 
-    // Subscription ended without an embedded SIP status — often means PBX finished its side
-    if (subState.startsWith('terminated') && /reason\s*=\s*noresource|reason\s*=\s*timeout/i.test(subState)) {
-      await this.failTransfer(callId, 'Transfer subscription terminated')
+    if (subState.startsWith('terminated') && sipStatus < 200) {
+      await this.failTransfer(callId, 'no_answer')
     }
   }
 

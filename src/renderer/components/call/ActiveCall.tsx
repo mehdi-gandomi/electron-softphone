@@ -1,14 +1,45 @@
-import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
+import { useState, useEffect, useRef, useCallback, type KeyboardEvent, type ReactNode } from 'react'
+import { Delete } from 'lucide-react'
 import { useCallStore } from '../../stores/callStore'
 import { useHistoryStore } from '../../stores/historyStore'
 import { useI18n } from '../../lib/i18n'
-import { formatDuration } from '../../lib/utils'
+import { formatDuration, formatNumber } from '../../lib/utils'
 import {
   NuisanceType,
   NUISANCE_TYPE_IDS,
   type CallInfo,
   type NuisanceTypeId,
 } from '../../../shared/types'
+
+const FA_DIGITS: Record<string, string> = {
+  '0': '۰', '1': '۱', '2': '۲', '3': '۳', '4': '۴',
+  '5': '۵', '6': '۶', '7': '۷', '8': '۸', '9': '۹',
+  '*': '*', '#': '#',
+}
+
+const TRANSFER_KEYS = [
+  { num: '1', letters: '' },
+  { num: '2', letters: 'ABC' },
+  { num: '3', letters: 'DEF' },
+  { num: '4', letters: 'GHI' },
+  { num: '5', letters: 'JKL' },
+  { num: '6', letters: 'MNO' },
+  { num: '7', letters: 'PQRS' },
+  { num: '8', letters: 'TUV' },
+  { num: '9', letters: 'WXYZ' },
+  { num: '*', letters: '' },
+  { num: '0', letters: '+' },
+  { num: '#', letters: '' },
+]
+
+function isTransferNoAnswer(message?: string): boolean {
+  const msg = (message || '').toLowerCase()
+  return (
+    msg === 'no_answer' ||
+    msg.includes('timed out') ||
+    /\b(408|480|487)\b/.test(msg)
+  )
+}
 
 export function ActiveCall() {
   const calls = useCallStore((s) => s.calls)
@@ -25,7 +56,7 @@ export function ActiveCall() {
 }
 
 function ActiveCallPanel({ call }: { call: CallInfo }) {
-  const { t, isRtl } = useI18n()
+  const { t, isRtl, locale } = useI18n()
   const [duration, setDuration] = useState(0)
   const [showDtmf, setShowDtmf] = useState(false)
   const [transferTarget, setTransferTarget] = useState('')
@@ -36,6 +67,7 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
   const [nuisanceBusy, setNuisanceBusy] = useState(false)
   const [nuisanceMsg, setNuisanceMsg] = useState('')
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const transferPadRef = useRef<HTMLFormElement | null>(null)
 
   const answered = call.state === 'active' || call.state === 'holding'
   const historyRecords = useHistoryStore((s) => s.records)
@@ -52,6 +84,11 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
   }, [answered])
 
   useEffect(() => {
+    if (!showTransfer) return
+    transferPadRef.current?.focus()
+  }, [showTransfer])
+
+  useEffect(() => {
     const onTransfer = (...args: unknown[]) => {
       const data = args[0] as { callId: string; status: string; message?: string }
       if (data.callId !== call.id) return
@@ -62,7 +99,11 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
             : t('call.transferring')
         )
       } else if (data.status === 'failed') {
-        setTransferStatus(data.message || t('call.transferFailed'))
+        setTransferStatus(
+          isTransferNoAnswer(data.message)
+            ? t('call.transferNoAnswer')
+            : data.message || t('call.transferFailed')
+        )
         setTimeout(() => setTransferStatus(null), 4000)
       } else if (data.status === 'complete') {
         setTransferStatus(t('call.transferComplete'))
@@ -124,6 +165,14 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
     window.api.sip.sendDtmf(call.id, digit)
   }, [call.id])
 
+  const handleTransferDigit = useCallback((digit: string) => {
+    setTransferTarget((prev) => prev + digit)
+  }, [])
+
+  const handleTransferBackspace = useCallback(() => {
+    setTransferTarget((prev) => prev.slice(0, -1))
+  }, [])
+
   const handleTransfer = useCallback(() => {
     const dest = transferTarget.trim()
     if (!dest || !answered) return
@@ -132,6 +181,25 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
     setShowTransfer(false)
     setTransferTarget('')
   }, [answered, call.id, transferTarget, t])
+
+  const handleTransferKeyDown = useCallback((e: KeyboardEvent) => {
+    if (e.key >= '0' && e.key <= '9') {
+      e.preventDefault()
+      handleTransferDigit(e.key)
+    } else if (e.key === '*' || e.key === '#') {
+      e.preventDefault()
+      handleTransferDigit(e.key)
+    } else if (e.key === 'Backspace') {
+      e.preventDefault()
+      handleTransferBackspace()
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      handleTransfer()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      setShowTransfer(false)
+    }
+  }, [handleTransferDigit, handleTransferBackspace, handleTransfer])
 
   const handleNuisanceSubmit = useCallback(async () => {
     setNuisanceBusy(true)
@@ -186,7 +254,7 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
       style={{ backgroundColor: 'var(--overlay-backdrop-strong)' }}
       dir={isRtl ? 'rtl' : 'ltr'}
     >
-      <div className="w-[380px] max-w-[92vw] bg-bg-surface emergency-panel rounded-3xl p-6 shadow-2xl animate-scale-in">
+      <div className="w-[380px] max-w-[92vw] max-h-[92vh] overflow-y-auto bg-bg-surface emergency-panel rounded-3xl p-6 shadow-2xl animate-scale-in">
         <div className="text-center mb-1">
           <p className="text-[11px] text-accent font-semibold mb-2">
             {failed ? t('call.resultTitle') : t('call.activeTitle')}
@@ -229,22 +297,52 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
 
         {showTransfer && answered && (
           <form
-            className="mb-5 p-3 bg-bg rounded-xl animate-slide-up border border-border"
+            ref={transferPadRef}
+            tabIndex={0}
+            className="mb-5 p-3 bg-bg rounded-xl animate-slide-up border border-border outline-none"
+            onKeyDown={handleTransferKeyDown}
             onSubmit={(e) => {
               e.preventDefault()
               handleTransfer()
             }}
           >
-            <input
-              type="text"
-              value={transferTarget}
-              onChange={(e) => setTransferTarget(e.target.value)}
-              placeholder={t('call.transferPlaceholder')}
-              className="input-field text-sm mb-2"
-              autoFocus
-              dir="ltr"
-              inputMode="tel"
-            />
+            <div className="flex items-center gap-1.5 mb-2">
+              <div className="flex-1 min-w-0 min-h-[36px] flex items-center justify-center">
+                <span className="text-xl font-semibold tracking-wide text-text break-all leading-tight text-center" dir="ltr">
+                  {transferTarget ? formatNumber(transferTarget) : (
+                    <span className="text-text-muted text-[13px] font-normal">{t('call.transferPlaceholder')}</span>
+                  )}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleTransferBackspace}
+                disabled={!transferTarget}
+                className={`w-9 h-9 flex-shrink-0 rounded-full border border-border flex items-center justify-center transition-all ${
+                  transferTarget ? 'dial-key text-text-secondary hover:text-text' : 'opacity-25 cursor-default'
+                }`}
+                aria-label={t('dialpad.backspace')}
+              >
+                <Delete size={16} />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 mb-2" dir="ltr">
+              {TRANSFER_KEYS.map(({ num, letters }) => (
+                <button
+                  key={num}
+                  type="button"
+                  onClick={() => handleTransferDigit(num)}
+                  className="dial-key h-10 rounded-xl border border-border hover:border-accent/40 flex flex-col items-center justify-center active:scale-95"
+                >
+                  <span className="text-base font-semibold text-text tabular-nums leading-none">
+                    {locale === 'fa' ? (FA_DIGITS[num] || num) : num}
+                  </span>
+                  {letters ? (
+                    <span className="text-[7px] text-text-muted tracking-[0.12em] mt-0.5">{letters}</span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
             {recentTransferTargets.length > 0 && (
               <div className="flex flex-wrap gap-1.5 mb-2">
                 <span className="text-[10px] text-text-muted self-center">{t('call.transferRecent')}</span>
