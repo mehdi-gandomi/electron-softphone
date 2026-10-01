@@ -8,6 +8,22 @@ import { stopSocketServer } from './socketServer'
 
 let mainWindow: BrowserWindow | null = null
 
+function showExistingWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+const gotTheLock = app.requestSingleInstanceLock()
+if (!gotTheLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    showExistingWindow()
+  })
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 400,
@@ -95,6 +111,8 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (!gotTheLock) return
+
   // Keep softphone alive if a media packet fails — don't take down SIP registration
   process.on('uncaughtException', (err) => {
     console.error('Uncaught exception (kept alive):', err)

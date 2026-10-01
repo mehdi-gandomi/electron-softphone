@@ -1205,7 +1205,7 @@ export class SipEngine extends EventEmitter {
     const timeout = setTimeout(() => {
       if (!this.pendingTransfers.has(callId)) return
       void this.failTransfer(callId, 'no_answer')
-    }, 45000)
+    }, 60000)
 
     this.pendingTransfers.set(callId, {
       target: dest,
@@ -1425,6 +1425,27 @@ export class SipEngine extends EventEmitter {
     addLog('info', `REFER NOTIFY for ${callId}: status=${sipStatus || 'n/a'} sub=${subState || 'n/a'} body=${body.slice(0, 80)}`)
 
     if (!this.pendingTransfers.has(callId)) return
+
+    // Asterisk 1.8 / Issabel FPBX 2.8 ends the REFER subscription immediately with
+    // sipfrag "200 Ok" + terminated;reason=noresource while the destination is still
+    // ringing. That is not a real answer — hanging up here drops the original caller.
+    const asteriskFakeSuccess =
+      sipStatus >= 200 &&
+      sipStatus < 300 &&
+      subState.includes('terminated') &&
+      subState.includes('noresource')
+    if (asteriskFakeSuccess) {
+      addLog(
+        'info',
+        `Ignoring Asterisk REFER 200/noresource for ${callId} — waiting for dest answer (BYE) or failure`
+      )
+      this.emit('transfer-status', {
+        callId,
+        status: 'progress',
+        message: 'SIP/2.0 180 Ringing',
+      })
+      return
+    }
 
     if (sipStatus >= 200 && sipStatus < 300) {
       await this.completeBlindTransfer(callId, `Transfer target answered (${sipStatus})`)
