@@ -24,10 +24,14 @@ export function addLog(direction: 'sent' | 'recv' | 'error' | 'info', message: s
   if (sipLogBuffer.length > MAX_LOG) sipLogBuffer.shift()
   const tag = direction === 'sent' ? '>>>' : direction === 'recv' ? '<<<' : direction === 'error' ? '!!!' : '---'
   const time = new Date(entry.timestamp).toISOString()
-  console.log(`[SIP ${tag}] ${message}`)
+  const line = `[${time}] ${tag} ${message}${raw ? `\n${raw}\n` : ''}`
+  if (direction === 'error') {
+    console.error(`[SIP ${tag}] ${message}`, raw || '')
+  } else {
+    console.log(`[SIP ${tag}] ${message}`)
+  }
   try {
-    const line = `[${time}] ${tag} ${message}${raw ? `\n${raw}\n` : ''}`
-    appendSipLogLine(line)
+    appendSipLogLine(line, { force: direction === 'error' })
   } catch {}
 }
 

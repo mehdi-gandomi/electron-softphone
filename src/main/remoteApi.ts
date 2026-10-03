@@ -1,11 +1,31 @@
-import { app } from 'electron'
 import { normalizeNationalCode } from '../shared/nationalCode'
+import { addLog } from './sip/transport'
 
 export type RemoteApiResponse = {
   ok: boolean
   status: number
   json: unknown | null
   error?: string
+}
+
+function redactSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactSecrets)
+  if (!value || typeof value !== 'object') return value
+  const out: Record<string, unknown> = {}
+  for (const [key, next] of Object.entries(value as Record<string, unknown>)) {
+    out[key] = /pass/i.test(key) ? (next ? '***' : next) : redactSecrets(next)
+  }
+  return out
+}
+
+function logRemoteError(message: string, detail?: unknown) {
+  const raw =
+    detail === undefined
+      ? undefined
+      : typeof detail === 'string'
+        ? detail
+        : JSON.stringify(redactSecrets(detail))
+  addLog('error', message, raw)
 }
 
 function getApiBaseUrl(): string {
@@ -29,6 +49,7 @@ async function remoteJsonRequest(
 ): Promise<RemoteApiResponse> {
   const baseUrl = getApiBaseUrl()
   if (!baseUrl) {
+    logRemoteError('Remote API base URL is not set', { method, path })
     return { ok: false, status: 0, json: null, error: 'آدرس API تنظیم نشده است' }
   }
 
@@ -59,14 +80,15 @@ async function remoteJsonRequest(
       json = null
     }
 
-    if (!app.isPackaged) {
-      console.log('[remote-api]', {
-        method,
-        url: url.toString(),
-        status: response.status,
-        ok: response.ok,
-        body: json,
-      })
+    const apiStatus =
+      json && typeof json === 'object' && 'status' in json
+        ? String((json as { status?: unknown }).status || '')
+        : ''
+    if (!response.ok || apiStatus === 'error') {
+      logRemoteError(
+        `${method} ${url.toString()} -> ${response.status}${apiStatus ? ` status=${apiStatus}` : ''}`,
+        json
+      )
     }
 
     return {
@@ -75,9 +97,8 @@ async function remoteJsonRequest(
       json,
     }
   } catch (err: unknown) {
-    if (!app.isPackaged) {
-      console.error('[remote-api] request failed', url.toString(), err)
-    }
+    const message = err instanceof Error ? err.message : String(err)
+    logRemoteError(`${method} ${url.toString()} failed: ${message}`)
     return {
       ok: false,
       status: 0,

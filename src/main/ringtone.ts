@@ -41,11 +41,13 @@ export function getTodayLogPath(): string {
   return path.join(dir, `sip-${stamp}.log`)
 }
 
-export function appendSipLogLine(line: string): void {
+export function appendSipLogLine(line: string, opts?: { force?: boolean }): void {
   try {
     if (!app.isReady()) return
-    const settings = getSettings()
-    if (!settings.enableLogging) return
+    if (!opts?.force) {
+      const settings = getSettings()
+      if (!settings.enableLogging) return
+    }
     const file = getTodayLogPath()
     if (!file) return
     fs.appendFileSync(file, line + '\n', 'utf8')

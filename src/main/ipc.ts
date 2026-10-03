@@ -1,6 +1,6 @@
 import { ipcMain, BrowserWindow, shell } from 'electron'
 import { SipEngine } from './sip/engine'
-import { sipLogBuffer } from './sip/transport'
+import { sipLogBuffer, addLog } from './sip/transport'
 import { getSettings, setSetting, getActiveAccount, addAccount, updateAccount, removeAccount, setActiveAccount, resetToBuildDefaults, markDeveloperOverrides } from './store'
 import type { SipAccount, CallInfo, ScreenPopParam, ScreenPopParamSource } from '../shared/types'
 import https from 'https'
@@ -357,6 +357,11 @@ export function initIpc(win: BrowserWindow) {
 
   ipcMain.handle('debug:get-log-file-path', () => {
     return getTodayLogPath()
+  })
+
+  ipcMain.handle('debug:log-error', (_e, message: string, raw?: string) => {
+    addLog('error', String(message || ''), raw ? String(raw) : undefined)
+    return true
   })
 
   ipcMain.handle('socket:status', () => {

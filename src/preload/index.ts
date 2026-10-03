@@ -132,6 +132,7 @@ export interface ElectronAPI {
       callerName?: string
       issabelId?: string
     }) => Promise<{ success: boolean; callId?: string; error?: string }>
+    logError: (message: string, raw?: string) => Promise<boolean>
   }
 
   ringtone: {
@@ -315,6 +316,7 @@ const api: ElectronAPI = {
     getLogFilePath: () => ipcRenderer.invoke('debug:get-log-file-path'),
     emulateIncomingCall: (payload) =>
       ipcRenderer.invoke('debug:emulate-incoming-call', payload),
+    logError: (message, raw) => ipcRenderer.invoke('debug:log-error', message, raw),
   },
 
   ringtone: {

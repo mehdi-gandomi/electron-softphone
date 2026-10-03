@@ -134,6 +134,7 @@ declare global {
           callerName?: string
           issabelId?: string
         }) => Promise<{ success: boolean; callId?: string; error?: string }>
+        logError: (message: string, raw?: string) => Promise<boolean>
       }
       ringtone: {
         list: () => Promise<Array<{ id: string; name: string; path: string; builtin: boolean }>>

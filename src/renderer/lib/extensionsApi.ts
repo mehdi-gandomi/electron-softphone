@@ -1,6 +1,7 @@
 import { getBuildMockExtensions } from '../../shared/buildConfig'
 import { normalizeNationalCode } from '../../shared/nationalCode'
 import type { ExtensionInfo } from '../../shared/types'
+import { logAppError } from './appLog'
 
 type ApiExtensionStatusItem = {
   extension: string
@@ -77,23 +78,23 @@ export async function fetchExtensionsStatus(
 
   const response = await window.api.extensions.status(provinceId)
   if (response.error && response.status === 0) {
+    logAppError('[extensions/status] network error', {
+      provinceId,
+      error: response.error,
+    })
     return { success: false, error: response.error }
   }
 
   const payload = (response.json || null) as ApiEnvelope | null
-  if (import.meta.env.DEV) {
-    console.log('[extensions/status]', {
+  if (!response.ok || payload?.status === 'error') {
+    const error = payload?.message || 'خطا در دریافت لیست داخلی‌ها'
+    logAppError('[extensions/status] failed', {
       provinceId,
       status: response.status,
       body: payload,
+      error,
     })
-  }
-
-  if (!response.ok || payload?.status === 'error') {
-    return {
-      success: false,
-      error: payload?.message || 'خطا در دریافت لیست داخلی‌ها',
-    }
+    return { success: false, error }
   }
 
   const rows = Array.isArray(payload?.data) ? (payload!.data as ApiExtensionStatusItem[]) : []
@@ -131,33 +132,39 @@ export async function reserveExtension(input: {
   })
 
   if (response.error && response.status === 0) {
+    logAppError('[extensions/reserve] network error', {
+      extension: input.extension,
+      error: response.error,
+    })
     return { success: false, error: response.error }
   }
 
   const payload = (response.json || null) as ApiEnvelope | null
-  if (import.meta.env.DEV) {
-    console.log('[extensions/reserve]', {
-      status: response.status,
-      body: payload,
-    })
-  }
-
-  if (!response.ok || payload?.status !== 'success') {
-    return {
-      success: false,
-      error: extractApiMessage(payload, 'خطا در ثبت داخلی'),
-    }
-  }
-
-  const data = (payload.data || {}) as ReserveData
+  const data = (payload?.data || {}) as ReserveData
   const extension = String(data.extension || input.extension || '').trim()
   const ip = String(data.ip || '').trim()
   // Server may omit username; fall back to extension number only
   const username = String(data.username || '').trim() || extension
   // password may be null from API — keep empty string (do not invent a secret)
   const password = data.password == null ? '' : String(data.password).trim()
+  const apiMessage = extractApiMessage(payload, 'خطا در ثبت داخلی')
+  const rejected = !response.ok || payload?.status === 'error'
+  const hasCreds = Boolean(ip && username)
 
-  if (!ip || !username) {
+  if (rejected && !hasCreds) {
+    logAppError('[extensions/reserve] failed', {
+      extension: input.extension,
+      status: response.status,
+      body: payload,
+      error: apiMessage,
+    })
+    return {
+      success: false,
+      error: apiMessage,
+    }
+  }
+
+  if (!hasCreds) {
     // Reservation may already exist server-side — release so the line is not stuck.
     try {
       await logoutExtension({
@@ -168,6 +175,11 @@ export async function reserveExtension(input: {
     } catch {
       // Ignore release failure; still surface incomplete credentials.
     }
+    logAppError('[extensions/reserve] incomplete SIP credentials', {
+      extension,
+      ip,
+      username,
+    })
     return { success: false, error: SIP_CREDENTIALS_INCOMPLETE }
   }
 
@@ -184,7 +196,7 @@ export async function reserveExtension(input: {
     ip,
     username,
     password,
-    message: payload.message,
+    message: payload?.message,
   }
 }
 
@@ -200,23 +212,26 @@ export async function logoutExtension(input: {
   })
 
   if (response.error && response.status === 0) {
+    logAppError('[extensions/logout] network error', {
+      extension: input.extension,
+      error: response.error,
+    })
     return { success: false, error: response.error }
   }
 
   const payload = (response.json || null) as ApiEnvelope | null
-  if (import.meta.env.DEV) {
-    console.log('[extensions/logout]', {
-      status: response.status,
-      body: payload,
-    })
-  }
-
   if (!response.ok || payload?.status === 'error') {
     const message = extractApiMessage(payload, 'خطا در آزادسازی داخلی')
     // Already released / not found → treat as cleared locally
     if (message.includes('یافت نشد')) {
       return { success: true, alreadyReleased: true, message }
     }
+    logAppError('[extensions/logout] failed', {
+      extension: input.extension,
+      status: response.status,
+      body: payload,
+      error: message,
+    })
     return { success: false, error: message }
   }
 

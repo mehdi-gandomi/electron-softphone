@@ -24,6 +24,7 @@ import { useSipStore } from './stores/sipStore'
 import { useCallStore } from './stores/callStore'
 import { useHistoryStore, hydrateCallHistory } from './stores/historyStore'
 import { logoutExtension } from './lib/extensionsApi'
+import { logAppError } from './lib/appLog'
 import type {
   RegistrationInfo,
   CallInfo,
@@ -377,6 +378,7 @@ function AppContent() {
         prev
           ? {
               ...prev,
+              userAccess: nextUserAccess,
               accounts: existing
                 ? prev.accounts.map((item) =>
                     item.id === account.id ? account : item
@@ -390,14 +392,14 @@ function AppContent() {
       try {
         await window.api.sip.reconnect()
       } catch (err) {
-        console.error('[extension] SIP reconnect failed after reserve', err)
+        logAppError('[extension] SIP reconnect failed after reserve', err instanceof Error ? err.message : err)
       }
 
       setPage('dialpad')
       return { success: true }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      console.error('[extension] select failed', err)
+      logAppError('[extension] select failed', message)
       return { success: false, error: message || 'خطا در انتخاب داخلی' }
     }
   }

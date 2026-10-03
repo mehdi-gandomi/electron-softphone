@@ -5,6 +5,7 @@ import {
   reserveExtension,
 } from '../../lib/extensionsApi'
 import { useI18n } from '../../lib/i18n'
+import { logAppError } from '../../lib/appLog'
 import { nationalCodesEqual, normalizeNationalCode } from '../../../shared/nationalCode'
 import type { ExtensionInfo } from '../../../shared/types'
 
@@ -78,14 +79,14 @@ export function ExtensionPicker({
     [isOwnOccupation, isCurrent]
   )
 
-  const loadStatus = useCallback(async () => {
+  const loadStatus = useCallback(async (opts?: { preserveError?: boolean }) => {
     setFetching(true)
-    setError('')
+    if (!opts?.preserveError) setError('')
     try {
       const result = await fetchExtensionsStatus(provinceId, provinceTitle)
       if (!result.success) {
         setItems([])
-        setError(result.error)
+        if (!opts?.preserveError) setError(result.error)
         return
       }
       setItems(result.items)
@@ -102,6 +103,10 @@ export function ExtensionPicker({
     items.find((item) => item.id === selectedId && !isHardBusy(item)) || null
   const busy = loading || fetching || reserving
 
+  const ownedExt =
+    (currentExt && currentExt !== '__skipped__' ? currentExt : '') ||
+    normalizeExt(items.find((item) => isOwnOccupation(item))?.extension)
+
   const handleConfirm = async (item: ExtensionInfo) => {
     if (isHardBusy(item) || reserving || loading) return
     setSelectedId(item.id)
@@ -109,22 +114,21 @@ export function ExtensionPicker({
     setError('')
     try {
       const targetExt = normalizeExt(item.extension)
+      const previousExt =
+        ownedExt && ownedExt !== targetExt ? ownedExt : ''
 
-      // Change mode: free previous reservation before reserving a different line
-      if (
-        mode === 'change' &&
-        currentExt &&
-        currentExt !== '__skipped__' &&
-        targetExt !== currentExt
-      ) {
+      // Free the line this operator already holds before taking a different one
+      if (previousExt) {
         const released = await logoutExtension({
           nationalCode: selfNationalCode,
-          extension: currentExt,
+          extension: previousExt,
           provinceId,
         })
         if (!released.success) {
-          setError(released.error || t('auth.extensionReleaseFailed'))
-          await loadStatus()
+          const error = released.error || t('auth.extensionReleaseFailed')
+          logAppError('[extension] release previous failed', error)
+          setError(error)
+          await loadStatus({ preserveError: true })
           return
         }
       }
@@ -137,7 +141,7 @@ export function ExtensionPicker({
       })
       if (!result.success) {
         setError(result.error)
-        await loadStatus()
+        await loadStatus({ preserveError: true })
         return
       }
 
@@ -163,12 +167,16 @@ export function ExtensionPicker({
       })
 
       if (setup && typeof setup === 'object' && setup.success === false) {
-        setError(setup.error || t('auth.extensionSetupFailed'))
-        await loadStatus()
+        const error = setup.error || t('auth.extensionSetupFailed')
+        logAppError('[extension] setup failed', error)
+        setError(error)
+        await loadStatus({ preserveError: true })
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('auth.extensionSetupFailed'))
-      await loadStatus()
+      const error = err instanceof Error ? err.message : t('auth.extensionSetupFailed')
+      logAppError('[extension] confirm failed', error)
+      setError(error)
+      await loadStatus({ preserveError: true })
     } finally {
       setReserving(false)
     }
@@ -350,7 +358,11 @@ export function ExtensionPicker({
               : t('auth.settingUpExtension')}
           </p>
         )}
-        {error && <p className="mt-2 text-xs text-error">{error}</p>}
+        {error && (
+          <p className="mt-2 text-xs text-error bg-danger/10 border border-danger/30 rounded-lg px-3 py-2">
+            {error}
+          </p>
+        )}
 
         {onSkip && (
           <div className="mt-4 flex justify-end">
