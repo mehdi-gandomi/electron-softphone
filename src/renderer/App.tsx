@@ -22,7 +22,7 @@ import { WindowHeader } from './components/layout/WindowHeader'
 import { ProfilePanel } from './components/profile/ProfilePanel'
 import { useSipStore } from './stores/sipStore'
 import { useCallStore } from './stores/callStore'
-import { useHistoryStore } from './stores/historyStore'
+import { useHistoryStore, hydrateCallHistory } from './stores/historyStore'
 import { logoutExtension } from './lib/extensionsApi'
 import type {
   RegistrationInfo,
@@ -98,6 +98,7 @@ function AppContent() {
     window.api.settings.get().then((value) => {
       setSettings(value as AppSettings)
     })
+    void hydrateCallHistory()
   }, [])
 
   const userAccess: UserAccessState = settings?.userAccess || {

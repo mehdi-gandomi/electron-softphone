@@ -1688,8 +1688,10 @@ export class SipEngine extends EventEmitter {
     const call = callId ? this.activeCalls.get(callId) : undefined
     const invite = callId ? this.inboundInvites.get(callId) : undefined
 
-    if (call) {
+    if (call && call.state !== 'active' && call.state !== 'holding') {
       this.terminateCallLocally(callId!, 'Remote cancelled')
+    } else if (call) {
+      addLog('info', `Ignoring CANCEL for already-answered call ${callId} (state=${call.state})`)
     }
 
     // 200 OK for CANCEL
@@ -1710,8 +1712,8 @@ export class SipEngine extends EventEmitter {
     }
     await this.transport.send(response, rinfo.address, rinfo.port)
 
-    // RFC 3261: also terminate the INVITE with 487
-    if (invite && call) {
+    // RFC 3261: CANCEL after a final 200 must not 487 the answered call
+    if (invite && call && call.state !== 'active' && call.state !== 'holding') {
       const toHeader = getHeader(invite, 'to') || ''
       const toWithTag = toHeader.includes('tag=') ? toHeader : `${toHeader};tag=${call.toTag}`
       const gone: SipMessage = {

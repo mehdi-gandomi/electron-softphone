@@ -592,6 +592,7 @@ function resolveOperatorFromProfile(profile: UserProfile | null | undefined): {
   operator_name: string
   national_code: string
   member_id: number | null
+  province_title: string
 } | null {
   if (!profile) return null
   const operator_name = `${profile.firstName || ''} ${profile.lastName || ''}`.trim()
@@ -607,6 +608,7 @@ function resolveOperatorFromProfile(profile: UserProfile | null | undefined): {
     operator_name,
     national_code,
     member_id: memberId,
+    province_title: (profile.provinceTitle || '').trim(),
   }
 }
 

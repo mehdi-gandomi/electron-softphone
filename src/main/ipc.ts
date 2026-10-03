@@ -24,6 +24,14 @@ import {
   recordingToDataUrl,
   ensureRecordingDir,
 } from './recording'
+import {
+  addCallHistoryRecord,
+  clearCallHistory,
+  getCallHistory,
+  mergeCallHistory,
+  removeCallHistoryRecord,
+  setCallHistory,
+} from './callHistory'
 import { postAuthLogin, postShiftInfo, getExtensionsStatus, postReserveExtension, postLogoutExtension } from './remoteApi'
 import { fetchEmdadServerTime } from './clockCheck'
 import {
@@ -480,6 +488,13 @@ export function initIpc(win: BrowserWindow) {
   ipcMain.handle('recording:read-data-url', (_e, filePath: string) => {
     return recordingToDataUrl(String(filePath || ''))
   })
+
+  ipcMain.handle('history:get', () => getCallHistory())
+  ipcMain.handle('history:set', (_e, records: unknown) => setCallHistory(records))
+  ipcMain.handle('history:add', (_e, record: unknown) => addCallHistoryRecord(record))
+  ipcMain.handle('history:remove', (_e, id: string) => removeCallHistoryRecord(String(id || '')))
+  ipcMain.handle('history:clear', () => clearCallHistory())
+  ipcMain.handle('history:merge', (_e, records: unknown) => mergeCallHistory(records))
 
   // Auth / shift APIs (main-process fetch avoids renderer CORS)
   ipcMain.handle('auth:shift-info', async (_e, nationalCode: string) => {

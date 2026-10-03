@@ -1,12 +1,11 @@
 import { create } from 'zustand'
 import type { CallRecord } from '../../shared/types'
 
-const STORAGE_KEY = 'voxphone-call-history'
-const MAX_RECORDS = 500
+const LEGACY_STORAGE_KEY = 'voxphone-call-history'
 
-function loadRecords(): CallRecord[] {
+function loadLegacyRecords(): CallRecord[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(LEGACY_STORAGE_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw)
     return Array.isArray(parsed) ? parsed : []
@@ -15,10 +14,8 @@ function loadRecords(): CallRecord[] {
   }
 }
 
-function saveRecords(records: CallRecord[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(records.slice(0, MAX_RECORDS)))
-  } catch {}
+function persist(records: CallRecord[]) {
+  void window.api?.history?.set(records)
 }
 
 interface HistoryStore {
@@ -31,29 +28,29 @@ interface HistoryStore {
 }
 
 export const useHistoryStore = create<HistoryStore>((set, get) => ({
-  records: loadRecords(),
+  records: loadLegacyRecords(),
 
   setRecords: (records) => {
-    saveRecords(records)
+    persist(records)
     set({ records })
   },
 
   addRecord: (record) =>
     set((s) => {
-      const records = [record, ...s.records].slice(0, MAX_RECORDS)
-      saveRecords(records)
+      const records = [record, ...s.records.filter((r) => r.id !== record.id)]
+      void window.api?.history?.add(record)
       return { records }
     }),
 
   removeRecord: (id) =>
     set((s) => {
       const records = s.records.filter((r) => r.id !== id)
-      saveRecords(records)
+      void window.api?.history?.remove(id)
       return { records }
     }),
 
   clearAll: () => {
-    saveRecords([])
+    void window.api?.history?.clear()
     set({ records: [] })
   },
 
@@ -71,3 +68,24 @@ export const useHistoryStore = create<HistoryStore>((set, get) => ({
     }
   },
 }))
+
+export async function hydrateCallHistory(): Promise<void> {
+  const local = loadLegacyRecords()
+  const merged = await window.api.history.merge(local)
+  const live = useHistoryStore.getState().records
+  const byId = new Map<string, CallRecord>()
+  for (const record of merged) byId.set(record.id, record)
+  for (const record of live) {
+    if (!byId.has(record.id)) byId.set(record.id, record)
+  }
+  const records = Array.from(byId.values()).sort((a, b) => b.timestamp - a.timestamp)
+  if (records.length !== merged.length) {
+    await window.api.history.set(records)
+  }
+  useHistoryStore.setState({ records })
+  try {
+    localStorage.removeItem(LEGACY_STORAGE_KEY)
+  } catch {
+    /* ignore quota / private mode */
+  }
+}

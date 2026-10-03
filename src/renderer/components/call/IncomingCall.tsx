@@ -126,25 +126,33 @@ export function IncomingCall() {
     }
   }, [startClassicBeep, startFileRingtone, stopRingtone])
 
+  const answeringRef = useRef(false)
+
   useEffect(() => {
-    if (incomingCall) {
-      startRingtone()
-      const timer = setTimeout(() => {
-        handleReject()
-      }, 30000)
-      return () => {
-        clearTimeout(timer)
-        stopRingtone()
-      }
+    if (!incomingCall) return
+    answeringRef.current = false
+    startRingtone()
+    const callId = incomingCall.id
+    const timer = setTimeout(() => {
+      if (answeringRef.current) return
+      const current = useCallStore.getState().incomingCall
+      if (!current || current.id !== callId) return
+      void handleReject()
+    }, 30000)
+    return () => {
+      clearTimeout(timer)
+      stopRingtone()
     }
-  }, [incomingCall])
+  }, [incomingCall?.id])
 
   const handleAnswer = useCallback(async () => {
     if (!incomingCall) return
+    answeringRef.current = true
     const id = incomingCall.id
     stopRingtone()
     const result = await window.api.sip.answerCall(id)
     if (!result?.success) {
+      answeringRef.current = false
       console.error('answerCall failed', result)
       return
     }
@@ -152,7 +160,7 @@ export function IncomingCall() {
   }, [incomingCall, setIncomingCall, stopRingtone])
 
   const handleReject = useCallback(async () => {
-    if (!incomingCall) return
+    if (!incomingCall || answeringRef.current) return
     stopRingtone()
     await window.api.sip.hangupCall(incomingCall.id)
     setIncomingCall(null)

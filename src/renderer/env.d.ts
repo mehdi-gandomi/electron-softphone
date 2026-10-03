@@ -1,4 +1,4 @@
-import type { SipAccount, RegistrationInfo, CallInfo, CallState } from '../shared/types'
+import type { SipAccount, RegistrationInfo, CallInfo, CallState, CallRecord } from '../shared/types'
 
 declare module '*.png' {
   const src: string
@@ -148,6 +148,14 @@ declare global {
         openFolder: () => Promise<{ success: boolean; path?: string }>
         revealFile: (filePath: string) => Promise<{ success: boolean; error?: string }>
         readDataUrl: (filePath: string) => Promise<{ success: boolean; dataUrl?: string; error?: string }>
+      }
+      history: {
+        get: () => Promise<CallRecord[]>
+        set: (records: CallRecord[]) => Promise<CallRecord[]>
+        add: (record: CallRecord) => Promise<CallRecord[]>
+        remove: (id: string) => Promise<CallRecord[]>
+        clear: () => Promise<CallRecord[]>
+        merge: (records: CallRecord[]) => Promise<CallRecord[]>
       }
       auth: {
         shiftInfo: (nationalCode: string) => Promise<{

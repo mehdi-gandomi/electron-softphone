@@ -150,6 +150,15 @@ export interface ElectronAPI {
     readDataUrl: (filePath: string) => Promise<{ success: boolean; dataUrl?: string; error?: string }>
   }
 
+  history: {
+    get: () => Promise<import('../shared/types').CallRecord[]>
+    set: (records: import('../shared/types').CallRecord[]) => Promise<import('../shared/types').CallRecord[]>
+    add: (record: import('../shared/types').CallRecord) => Promise<import('../shared/types').CallRecord[]>
+    remove: (id: string) => Promise<import('../shared/types').CallRecord[]>
+    clear: () => Promise<import('../shared/types').CallRecord[]>
+    merge: (records: import('../shared/types').CallRecord[]) => Promise<import('../shared/types').CallRecord[]>
+  }
+
   auth: {
     shiftInfo: (nationalCode: string) => Promise<{
       ok: boolean
@@ -322,6 +331,15 @@ const api: ElectronAPI = {
     openFolder: () => ipcRenderer.invoke('recording:open-folder'),
     revealFile: (filePath) => ipcRenderer.invoke('recording:reveal-file', filePath),
     readDataUrl: (filePath) => ipcRenderer.invoke('recording:read-data-url', filePath),
+  },
+
+  history: {
+    get: () => ipcRenderer.invoke('history:get'),
+    set: (records) => ipcRenderer.invoke('history:set', records),
+    add: (record) => ipcRenderer.invoke('history:add', record),
+    remove: (id) => ipcRenderer.invoke('history:remove', id),
+    clear: () => ipcRenderer.invoke('history:clear'),
+    merge: (records) => ipcRenderer.invoke('history:merge', records),
   },
 
   auth: {
