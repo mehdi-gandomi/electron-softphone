@@ -23,6 +23,11 @@ let listeningKey = ''
 let lastExternalCheck: { ok: boolean; at: number; detail: string } | null = null
 let activeHttpPort = 3920
 let activeHttpsPort = 3921
+let endCallHandler: (() => Promise<void>) | null = null
+
+export function setSocketEndCallHandler(handler: () => Promise<void>): void {
+  endCallHandler = handler
+}
 
 const TLS_PASSPHRASE = 'voxphone-local-socket'
 const TLS_FRIENDLY_NAME = 'VoxPhone Local Socket'
@@ -714,6 +719,14 @@ function attachSocketHandlers(socketServer: SocketIoServer, authToken: string): 
       )
       socket.emit('operator_info', operatorPayload)
     }
+
+    socket.on('end_call', () => {
+      logSocket('recv', `end_call — ${label}`)
+      void endCallHandler?.().catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err)
+        logSocket('error', `end_call failed — ${label}: ${message}`)
+      })
+    })
 
     socket.on('disconnect', (reason) => {
       logSocket('info', `Client disconnected — ${label} reason=${reason}`)

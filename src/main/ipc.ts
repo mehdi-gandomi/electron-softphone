@@ -44,6 +44,7 @@ import {
   isTlsCertificateTrusted,
   emitNuisanceReport,
   emitOperatorInfo,
+  setSocketEndCallHandler,
 } from './socketServer'
 import {
   enableFirefoxEnterpriseRoots,
@@ -72,6 +73,7 @@ const INTEGRATION_KEYS = new Set(['apiIntegration', 'screenPop', 'socketServer']
 export function initIpc(win: BrowserWindow) {
   mainWindow = win
   initUpdater(win)
+  setSocketEndCallHandler(hangupAllCalls)
 
   ipcMain.handle('updater:status', () => getUpdaterStatus())
   ipcMain.handle('updater:check', () => checkForAppUpdate())
@@ -863,6 +865,22 @@ function hangupMockCall(callId: string): boolean {
     result: call.answerTime > 0 ? 'answered' : 'rejected',
   })
   return true
+}
+
+async function hangupAllCalls(): Promise<void> {
+  const callIds = sipEngine?.getActiveCalls().map((call) => call.id) ?? []
+
+  for (const callId of callIds) {
+    try {
+      await sipEngine?.hangupCall(callId)
+    } catch {
+      // Keep hanging up the remaining calls.
+    }
+  }
+
+  for (const callId of [...mockCalls.keys()]) {
+    hangupMockCall(callId)
+  }
 }
 
 /** Graceful SIP teardown (used on Quit). */
