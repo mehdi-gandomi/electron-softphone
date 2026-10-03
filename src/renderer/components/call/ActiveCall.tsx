@@ -28,8 +28,8 @@ const TRANSFER_KEYS = [
   { num: '8', letters: 'TUV' },
   { num: '9', letters: 'WXYZ' },
   { num: '*', letters: '' },
-  { num: '0', letters: '+' },
-  { num: '#', letters: '' },
+  { num: '0', letters: '' },
+  { num: '+', letters: '' },
 ]
 
 function isTransferNoAnswer(message?: string): boolean {
@@ -186,9 +186,12 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
     if (e.key >= '0' && e.key <= '9') {
       e.preventDefault()
       handleTransferDigit(e.key)
-    } else if (e.key === '*' || e.key === '#') {
+    } else if (e.key === '*' || e.key === '#' || e.key === '+') {
       e.preventDefault()
       handleTransferDigit(e.key)
+    } else if (e.key === '=' && e.shiftKey) {
+      e.preventDefault()
+      handleTransferDigit('+')
     } else if (e.key === 'Backspace') {
       e.preventDefault()
       handleTransferBackspace()

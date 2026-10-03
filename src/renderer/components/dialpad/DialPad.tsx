@@ -24,7 +24,7 @@ const digits = [
   { num: '9', letters: 'WXYZ' },
   { num: '*', letters: '' },
   { num: '0', letters: '+' },
-  { num: '#', letters: '' },
+  { num: '+', letters: '' },
 ]
 
 export function DialPad() {
@@ -83,8 +83,10 @@ export function DialPad() {
       handleCall()
     } else if (e.key === 'Escape') {
       handleClear()
-    } else if (e.key === '*' || e.key === '#') {
+    } else if (e.key === '*' || e.key === '#' || e.key === '+') {
       handleDigit(e.key)
+    } else if (e.key === '=' && e.shiftKey) {
+      handleDigit('+')
     }
   }, [handleDigit, handleBackspace, handleCall, handleClear])
 

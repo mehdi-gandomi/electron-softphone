@@ -565,13 +565,13 @@ export class SipEngine extends EventEmitter {
     const call = this.activeCalls.get(callId)
     if (!call || !this.account) {
       addLog('error', `Cannot answer call ${callId}: not found or no account`)
-      return
+      throw new Error('Call not found or no SIP account')
     }
 
     const invite = this.inboundInvites.get(callId)
     if (!invite) {
       addLog('error', `Cannot answer call ${callId}: missing original INVITE`)
-      return
+      throw new Error('Missing original INVITE')
     }
 
     // Already answered — just retransmit 200 OK
@@ -602,7 +602,7 @@ export class SipEngine extends EventEmitter {
 
     if (!vias.length || !fromHeader || !cseq) {
       addLog('error', `Cannot answer ${callId}: incomplete INVITE headers (via=${vias.length} from=${!!fromHeader} cseq=${cseq})`)
-      return
+      throw new Error('Incomplete INVITE headers')
     }
 
     // Keep the same To-tag used in 180 Ringing
@@ -1173,7 +1173,7 @@ export class SipEngine extends EventEmitter {
     const a = this.account
     const dest = target.trim().includes('@')
       ? target.trim()
-      : `${target.trim()}@${a.domain || a.sipServer}`
+      : `${target.trim().replace(/\s+/g, '')}@${a.domain || a.sipServer}`
     if (!dest || dest.startsWith('@')) {
       addLog('error', 'Transfer: empty target')
       this.emit('transfer-status', { callId, status: 'failed', message: 'Empty target' })
@@ -1238,7 +1238,7 @@ export class SipEngine extends EventEmitter {
       'max-forwards': '70',
       'user-agent': 'VoxPhone/1.0',
       'contact': `<sip:${a.username}@${this.localIp}:${this.localSipPort}>`,
-      'refer-to': `<sip:${pending.target}>`,
+      'refer-to': `<sip:${pending.target.replace(/\+/g, '%2B')}>`,
       'referred-by': `<sip:${a.username}@${a.domain || a.sipServer}>`,
       'event': 'refer',
       'expires': '60',
@@ -1256,7 +1256,7 @@ export class SipEngine extends EventEmitter {
       body: '',
     }
 
-    addLog('info', `Sending REFER to ${pending.sendHost}:${pending.sendPort} Event=refer Refer-To=<sip:${pending.target}>`)
+    addLog('info', `Sending REFER to ${pending.sendHost}:${pending.sendPort} Event=refer Refer-To=<sip:${pending.target.replace(/\+/g, '%2B')}>`)
     await this.transport.send(msg, pending.sendHost, pending.sendPort)
   }
 

@@ -131,7 +131,7 @@ export function DebugLog() {
   }
 
   const handleSave = async () => {
-    const text = logsToText(filter === 'all' ? logs : filtered)
+    const text = logsToText(logs)
     const result = await window.api.debug.saveLog(text)
     if (result.success && result.path) {
       setSaveMsg(t('debug.saved', { path: result.path }))

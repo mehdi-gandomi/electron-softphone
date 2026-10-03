@@ -143,11 +143,12 @@ export function IncomingCall() {
     if (!incomingCall) return
     const id = incomingCall.id
     stopRingtone()
-    setIncomingCall(null)
     const result = await window.api.sip.answerCall(id)
-    if (result && 'success' in result && !result.success) {
+    if (!result?.success) {
       console.error('answerCall failed', result)
+      return
     }
+    setIncomingCall(null)
   }, [incomingCall, setIncomingCall, stopRingtone])
 
   const handleReject = useCallback(async () => {
