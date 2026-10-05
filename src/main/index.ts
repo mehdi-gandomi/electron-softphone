@@ -8,16 +8,33 @@ import { stopSocketServer } from './socketServer'
 
 let mainWindow: BrowserWindow | null = null
 
+// Match electron-builder appId so Windows treats shortcut + running app as one
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.emdadphone.app')
+}
+
 function showExistingWindow() {
-  if (!mainWindow || mainWindow.isDestroyed()) return
-  if (mainWindow.isMinimized()) mainWindow.restore()
-  mainWindow.show()
-  mainWindow.focus()
+  const win =
+    mainWindow && !mainWindow.isDestroyed()
+      ? mainWindow
+      : BrowserWindow.getAllWindows().find((w) => !w.isDestroyed()) || null
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.setSkipTaskbar(false)
+  app.focus({ steal: true })
+  win.focus()
+  if (process.platform === 'win32') {
+    win.moveTop()
+    win.setAlwaysOnTop(true)
+    win.focus()
+    win.setAlwaysOnTop(false)
+  }
 }
 
 const gotTheLock = app.requestSingleInstanceLock()
 if (!gotTheLock) {
-  app.quit()
+  app.exit(0)
 } else {
   app.on('second-instance', () => {
     showExistingWindow()
@@ -25,6 +42,10 @@ if (!gotTheLock) {
 }
 
 function createWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    showExistingWindow()
+    return
+  }
   mainWindow = new BrowserWindow({
     width: 400,
     height: 580,
@@ -131,8 +152,10 @@ app.whenReady().then(() => {
   })
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
       createWindow()
+    } else {
+      showExistingWindow()
     }
   })
 })
@@ -144,6 +167,10 @@ app.on('before-quit', () => {
 })
 
 app.on('window-all-closed', () => {
+  const settings = getSettings()
+  if (settings.enableTray && settings.minimizeToTray && !isAppQuitting()) {
+    return
+  }
   globalShortcut.unregisterAll()
   destroyTray()
   if (process.platform !== 'darwin') {

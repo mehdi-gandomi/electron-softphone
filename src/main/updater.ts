@@ -7,6 +7,7 @@ const GITHUB_OWNER = 'mehdi-gandomi'
 const GITHUB_REPO = 'electron-softphone'
 const RELEASES_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`
 const GITHUB_API_LATEST = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`
+const UPDATE_CHECK_TIMEOUT_MS = 60_000
 
 let mainWindow: BrowserWindow | null = null
 let configured = false
@@ -139,7 +140,7 @@ function fetchGithubLatest(): Promise<{
       }
     )
     req.on('error', reject)
-    req.setTimeout(15000, () => {
+    req.setTimeout(UPDATE_CHECK_TIMEOUT_MS, () => {
       req.destroy(new Error('GitHub release check timed out'))
     })
   })
@@ -167,6 +168,8 @@ function configureAutoUpdater(): void {
 
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = false
+  autoUpdater.requestHeaders = { ...autoUpdater.requestHeaders, 'User-Agent': 'EmdadPhone' }
+  ;(autoUpdater as { timeout?: number }).timeout = UPDATE_CHECK_TIMEOUT_MS
   if (process.platform === 'win32' && 'verifyUpdateCodeSignature' in autoUpdater) {
     ;(autoUpdater as NsisUpdater).verifyUpdateCodeSignature = async () => null
   }
