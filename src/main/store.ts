@@ -1,6 +1,12 @@
-import Store from 'electron-store'
+import { app } from 'electron'
+import fs from 'fs'
+import path from 'path'
 import type { AppSettings, SipAccount } from '../shared/types'
 import { getBuildIntegrationDefaults } from '../shared/buildConfig'
+import { decryptUtf8, encryptUtf8 } from './secretBox'
+
+const PLAIN_FILE = 'voxphone-settings.json'
+const ENC_FILE = 'voxphone-settings.enc'
 
 const buildDefaults = getBuildIntegrationDefaults()
 
@@ -46,36 +52,124 @@ const defaults: AppSettings = {
   authSession: null,
 }
 
-const store = new Store<AppSettings>({ name: 'voxphone-settings', defaults })
+let memory: AppSettings = structuredClone(defaults)
+let loadedFromDisk = false
 
-function applyBuildIntegrations(): void {
-  const fromBuild = getBuildIntegrationDefaults()
-  store.set('apiIntegration', fromBuild.apiIntegration)
-  store.set('screenPop', fromBuild.screenPop)
-  store.set('socketServer', fromBuild.socketServer)
+function userDataDir(): string {
+  return app.getPath('userData')
 }
 
-export function getSettings(): AppSettings {
-  const settings = store.store
-  if (!settings.locale) {
-    settings.locale = 'fa'
+function encPath(): string {
+  return path.join(userDataDir(), ENC_FILE)
+}
+
+function plainPath(): string {
+  return path.join(userDataDir(), PLAIN_FILE)
+}
+
+export function accountOrigin(account: SipAccount): 'login' | 'manual' {
+  if (account.origin === 'login' || account.origin === 'manual') return account.origin
+  return String(account.id || '').startsWith('ext-') ? 'login' : 'manual'
+}
+
+export function isLoginOriginAccount(account: SipAccount): boolean {
+  return accountOrigin(account) === 'login'
+}
+
+function migrateAccounts(accounts: SipAccount[] | undefined): SipAccount[] {
+  if (!Array.isArray(accounts)) return []
+  return accounts.map((account) => ({
+    ...account,
+    origin: accountOrigin(account),
+  }))
+}
+
+function persist(): void {
+  if (!app.isReady()) return
+  try {
+    const dir = userDataDir()
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+    const blob = encryptUtf8(JSON.stringify(memory))
+    const tmp = `${encPath()}.tmp`
+    fs.writeFileSync(tmp, blob)
+    try {
+      fs.renameSync(tmp, encPath())
+    } catch {
+      fs.copyFileSync(tmp, encPath())
+      try {
+        fs.unlinkSync(tmp)
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch (err) {
+    console.error('[settings] persist failed', err)
   }
-  // Migrate older installs that predate screenPop
-  if (!settings.screenPop) {
-    settings.screenPop = getBuildIntegrationDefaults().screenPop
+}
+
+function readPlainJson(file: string): Partial<AppSettings> | null {
+  try {
+    if (!fs.existsSync(file)) return null
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown
+    if (!parsed || typeof parsed !== 'object') return null
+    return parsed as Partial<AppSettings>
+  } catch {
+    return null
   }
-  if (!settings.socketServer) {
-    settings.socketServer = getBuildIntegrationDefaults().socketServer
+}
+
+function loadFromDisk(): AppSettings {
+  const next = structuredClone(defaults)
+  let source: Partial<AppSettings> | null = null
+
+  try {
+    if (fs.existsSync(encPath())) {
+      const plain = decryptUtf8(fs.readFileSync(encPath()))
+      source = JSON.parse(plain) as Partial<AppSettings>
+    }
+  } catch (err) {
+    console.error('[settings] encrypted store unreadable, trying plaintext', err)
   }
-  if (typeof settings.developerOverrides !== 'boolean') {
-    settings.developerOverrides = false
-    store.set('developerOverrides', false)
+
+  if (!source) {
+    source = readPlainJson(plainPath())
   }
+
+  if (source) {
+    Object.assign(next, source)
+  }
+
+  next.accounts = migrateAccounts(next.accounts)
+  normalizeInPlace(next)
+  return next
+}
+
+function deletePlaintextSettings(): void {
+  try {
+    if (fs.existsSync(plainPath())) {
+      fs.unlinkSync(plainPath())
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function applyBuildIntegrationsTo(settings: AppSettings): void {
+  const fromBuild = getBuildIntegrationDefaults()
+  settings.apiIntegration = fromBuild.apiIntegration
+  settings.screenPop = fromBuild.screenPop
+  settings.socketServer = fromBuild.socketServer
+}
+
+function normalizeInPlace(settings: AppSettings): void {
+  if (!settings.locale) settings.locale = 'fa'
+  if (!settings.screenPop) settings.screenPop = getBuildIntegrationDefaults().screenPop
+  if (!settings.socketServer) settings.socketServer = getBuildIntegrationDefaults().socketServer
+  if (typeof settings.developerOverrides !== 'boolean') settings.developerOverrides = false
   {
     const mins = Number(settings.shiftCheckIntervalMinutes)
     if (!Number.isFinite(mins) || mins < 1) {
       settings.shiftCheckIntervalMinutes = 10
-      store.set('shiftCheckIntervalMinutes', 10)
     } else {
       settings.shiftCheckIntervalMinutes = Math.min(1440, Math.floor(mins))
     }
@@ -87,101 +181,167 @@ export function getSettings(): AppSettings {
       selectedExtensionId: '',
       reservedExtension: null,
     }
-    store.set('userAccess', settings.userAccess)
   } else if (typeof settings.userAccess.selectedExtensionId !== 'string') {
     settings.userAccess.selectedExtensionId = ''
-    store.set('userAccess', settings.userAccess)
   }
   if (settings.userAccess && typeof settings.userAccess.reservedExtension === 'undefined') {
     settings.userAccess.reservedExtension = null
-    store.set('userAccess', settings.userAccess)
   }
-  if (typeof settings.latestShiftLookup === 'undefined') {
-    settings.latestShiftLookup = null
-    store.set('latestShiftLookup', null)
-  }
-  if (typeof settings.authSession === 'undefined') {
-    settings.authSession = null
-    store.set('authSession', null)
-  }
-  if (typeof settings.autoRecordCalls !== 'boolean') {
-    settings.autoRecordCalls = true
-    store.set('autoRecordCalls', true)
-  }
-  if (typeof settings.recordingStereo !== 'boolean') {
-    settings.recordingStereo = false
-    store.set('recordingStereo', false)
-  }
-  if (typeof settings.recordingPath !== 'string') {
-    settings.recordingPath = ''
-    store.set('recordingPath', '')
-  }
-  // Default mic/speaker to max; bump older 0.8 defaults to 1
-  if (typeof settings.micVolume !== 'number' || settings.micVolume === 0.8) {
-    settings.micVolume = 1
-    store.set('micVolume', 1)
-  }
+  if (typeof settings.latestShiftLookup === 'undefined') settings.latestShiftLookup = null
+  if (typeof settings.authSession === 'undefined') settings.authSession = null
+  if (typeof settings.autoRecordCalls !== 'boolean') settings.autoRecordCalls = true
+  if (typeof settings.recordingStereo !== 'boolean') settings.recordingStereo = false
+  if (typeof settings.recordingPath !== 'string') settings.recordingPath = ''
+  if (typeof settings.micVolume !== 'number' || settings.micVolume === 0.8) settings.micVolume = 1
   if (typeof settings.speakerVolume !== 'number' || settings.speakerVolume === 0.8) {
     settings.speakerVolume = 1
-    store.set('speakerVolume', 1)
   }
-  if (settings.locale !== 'fa' && settings.locale !== 'en') {
-    settings.locale = 'fa'
-  }
+  if (settings.locale !== 'fa' && settings.locale !== 'en') settings.locale = 'fa'
+  settings.accounts = migrateAccounts(settings.accounts)
 
-  // Normal users: build.json wins every launch until a developer saves overrides
   if (!settings.developerOverrides) {
-    applyBuildIntegrations()
-    return store.store
+    applyBuildIntegrationsTo(settings)
   }
+}
 
+function ensureLoaded(): void {
+  if (loadedFromDisk) return
+  if (!app.isReady()) {
+    memory = structuredClone(defaults)
+    return
+  }
+  memory = loadFromDisk()
+  loadedFromDisk = true
+  persist()
+  if (fs.existsSync(encPath())) {
+    deletePlaintextSettings()
+  }
+}
+
+export function initSettingsStore(): void {
+  ensureLoaded()
+}
+
+export function getSettings(): AppSettings {
+  ensureLoaded()
+  normalizeInPlace(memory)
+  return memory
+}
+
+export function getSettingsForRenderer(developerUnlocked: boolean): AppSettings {
+  const settings = structuredClone(getSettings())
+  if (settings.userAccess?.reservedExtension) {
+    settings.userAccess.reservedExtension = {
+      ...settings.userAccess.reservedExtension,
+      password: '',
+    }
+  }
+  if (!developerUnlocked) {
+    settings.recordingPath = ''
+  }
   return settings
 }
 
 export function resetToBuildDefaults(): AppSettings {
-  store.set('developerOverrides', false)
-  applyBuildIntegrations()
+  ensureLoaded()
+  memory.developerOverrides = false
+  applyBuildIntegrationsTo(memory)
+  persist()
   return getSettings()
 }
 
 export function markDeveloperOverrides(): void {
-  store.set('developerOverrides', true)
+  ensureLoaded()
+  memory.developerOverrides = true
+  persist()
 }
 
 export function getSetting<K extends keyof AppSettings>(key: K): AppSettings[K] {
-  return store.get(key)
+  return getSettings()[key]
 }
 
 export function setSetting<K extends keyof AppSettings>(key: K, value: AppSettings[K]): void {
-  store.set(key, value)
+  ensureLoaded()
+  memory[key] = value
+  if (key === 'accounts') {
+    memory.accounts = migrateAccounts(memory.accounts)
+  }
+  persist()
 }
 
 export function addAccount(account: SipAccount): void {
-  const accounts = store.get('accounts')
-  accounts.push(account)
-  store.set('accounts', accounts)
+  ensureLoaded()
+  const next = {
+    ...account,
+    origin: account.origin || 'manual',
+  }
+  memory.accounts.push(next)
+  persist()
 }
 
 export function updateAccount(id: string, updates: Partial<SipAccount>): void {
-  const accounts = store.get('accounts')
-  const idx = accounts.findIndex(a => a.id === id)
+  ensureLoaded()
+  const idx = memory.accounts.findIndex((a) => a.id === id)
   if (idx !== -1) {
-    accounts[idx] = { ...accounts[idx], ...updates }
-    store.set('accounts', accounts)
+    const origin = accountOrigin(memory.accounts[idx])
+    memory.accounts[idx] = { ...memory.accounts[idx], ...updates, origin }
+    persist()
   }
 }
 
-export function removeAccount(id: string): void {
-  const accounts = store.get('accounts').filter(a => a.id !== id)
-  store.set('accounts', accounts)
+export function removeAccount(id: string): boolean {
+  ensureLoaded()
+  const account = memory.accounts.find((a) => a.id === id)
+  if (!account) return false
+  if (isLoginOriginAccount(account)) return false
+  memory.accounts = memory.accounts.filter((a) => a.id !== id)
+  persist()
+  return true
+}
+
+/** Logout / session cleanup may drop login-provisioned accounts. */
+export function removeAccountForced(id: string): boolean {
+  ensureLoaded()
+  const before = memory.accounts.length
+  memory.accounts = memory.accounts.filter((a) => a.id !== id)
+  if (memory.accounts.length === before) return false
+  persist()
+  return true
+}
+
+export function removeLoginOriginAccounts(): string[] {
+  ensureLoaded()
+  const removed = memory.accounts.filter((a) => isLoginOriginAccount(a)).map((a) => a.id)
+  if (removed.length === 0) return []
+  memory.accounts = memory.accounts.filter((a) => !isLoginOriginAccount(a))
+  persist()
+  return removed
+}
+
+export function clearLoginSessionCache(): void {
+  ensureLoaded()
+  const removed = new Set(removeLoginOriginAccounts())
+  if (removed.has(memory.activeAccountId)) {
+    memory.activeAccountId = memory.accounts[0]?.id || ''
+  }
+  memory.authSession = null
+  memory.latestShiftLookup = null
+  memory.userAccess = {
+    status: 'needs_login',
+    profile: null,
+    selectedExtensionId: '',
+    reservedExtension: null,
+  }
+  persist()
 }
 
 export function getActiveAccount(): SipAccount | undefined {
-  const accounts = store.get('accounts')
-  const activeId = store.get('activeAccountId')
-  return accounts.find(a => a.id === activeId) || accounts[0]
+  const settings = getSettings()
+  return (
+    settings.accounts.find((a) => a.id === settings.activeAccountId) || settings.accounts[0]
+  )
 }
 
 export function setActiveAccount(id: string): void {
-  store.set('activeAccountId', id)
+  setSetting('activeAccountId', id)
 }

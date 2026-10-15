@@ -1,7 +1,20 @@
 import { ipcMain, BrowserWindow, shell } from 'electron'
 import { SipEngine } from './sip/engine'
 import { sipLogBuffer, addLog } from './sip/transport'
-import { getSettings, setSetting, getActiveAccount, addAccount, updateAccount, removeAccount, setActiveAccount, resetToBuildDefaults, markDeveloperOverrides } from './store'
+import {
+  getSettings,
+  getSettingsForRenderer,
+  setSetting,
+  getActiveAccount,
+  addAccount,
+  updateAccount,
+  removeAccount,
+  setActiveAccount,
+  resetToBuildDefaults,
+  markDeveloperOverrides,
+  isLoginOriginAccount,
+  clearLoginSessionCache,
+} from './store'
 import type { SipAccount, CallInfo, ScreenPopParam, ScreenPopParamSource } from '../shared/types'
 import https from 'https'
 import http from 'http'
@@ -15,6 +28,7 @@ import {
   ensureDefaultRingtones,
   resolveRingtonePath,
   getTodayLogPath,
+  readDecryptedSipLog,
 } from './ringtone'
 import {
   getDefaultRecordingDir,
@@ -33,6 +47,7 @@ import {
   setCallHistory,
 } from './callHistory'
 import { postAuthLogin, postShiftInfo, getExtensionsStatus, postReserveExtension, postLogoutExtension } from './remoteApi'
+import { currentAppVersion, reportCallEvent, reportDnd, reportEndedCall } from './operatorMetrics'
 import { fetchEmdadServerTime } from './clockCheck'
 import {
   syncSocketServerFromSettings,
@@ -70,6 +85,11 @@ const mockCalls = new Map<string, CallInfo>()
 
 const INTEGRATION_KEYS = new Set(['apiIntegration', 'screenPop', 'socketServer'])
 
+function denyUnlessDeveloper(): { success: false; error: string } | null {
+  if (developerSessionUnlocked) return null
+  return { success: false, error: 'developer-unlock-required' }
+}
+
 export function initIpc(win: BrowserWindow) {
   mainWindow = win
   initUpdater(win)
@@ -82,15 +102,21 @@ export function initIpc(win: BrowserWindow) {
   ipcMain.handle('updater:open-release', () => openReleasePage())
 
   // Settings
-  ipcMain.handle('settings:get', () => getSettings())
+  ipcMain.handle('settings:get', () => getSettingsForRenderer(developerSessionUnlocked))
 
   ipcMain.handle('settings:set', async (_e, key: string, value: unknown) => {
+    if (key === 'recordingPath' && !developerSessionUnlocked) {
+      return false
+    }
     setSetting(key as never, value as never)
     if (INTEGRATION_KEYS.has(key) && developerSessionUnlocked) {
       markDeveloperOverrides()
     }
     if (key === 'socketServer') {
       await syncSocketServerFromSettings()
+    }
+    if (key === 'dndEnabled') {
+      void reportDnd(value ? 'start' : 'end')
     }
     return true
   })
@@ -112,19 +138,25 @@ export function initIpc(win: BrowserWindow) {
   ipcMain.handle('settings:isDeveloperUnlocked', () => developerSessionUnlocked)
 
   ipcMain.handle('settings:resetBuildDefaults', async () => {
-    const settings = resetToBuildDefaults()
+    resetToBuildDefaults()
     await syncSocketServerFromSettings()
-    return settings
+    return getSettingsForRenderer(developerSessionUnlocked)
   })
 
   void getSettings()
   void syncSocketServerFromSettings()
+  if (getSettings().dndEnabled) {
+    void reportDnd('start')
+  }
 
   // Accounts
   ipcMain.handle('accounts:list', () => getSettings().accounts)
 
   ipcMain.handle('accounts:add', (_e, account: SipAccount) => {
-    addAccount(account)
+    addAccount({
+      ...account,
+      origin: account.origin === 'login' ? 'login' : 'manual',
+    })
     // Auto-activate first / newly added account if none active
     const settings = getSettings()
     if (!settings.activeAccountId) {
@@ -140,6 +172,10 @@ export function initIpc(win: BrowserWindow) {
 
   ipcMain.handle('accounts:remove', async (_e, id: string) => {
     const settings = getSettings()
+    const account = settings.accounts.find((item) => item.id === id)
+    if (account && isLoginOriginAccount(account)) {
+      return { success: false, error: 'login-account-locked' }
+    }
     const wasActive = settings.activeAccountId === id || getActiveAccount()?.id === id
     if (wasActive && sipEngine) {
       try {
@@ -150,12 +186,12 @@ export function initIpc(win: BrowserWindow) {
       } catch {}
       sipEngine = null
     }
-    removeAccount(id)
+    const removed = removeAccount(id)
     if (wasActive) {
       setActiveAccount('')
       setSetting('activeAccountId', '')
     }
-    return true
+    return { success: removed }
   })
 
   ipcMain.handle('accounts:setActive', (_e, id: string) => {
@@ -335,10 +371,12 @@ export function initIpc(win: BrowserWindow) {
 
   // Debug logs
   ipcMain.handle('sip:get-log', () => {
+    if (!developerSessionUnlocked) return []
     return sipLogBuffer
   })
 
   ipcMain.handle('sip:clear-log', () => {
+    if (!developerSessionUnlocked) return false
     sipLogBuffer.length = 0
     return true
   })
@@ -348,16 +386,23 @@ export function initIpc(win: BrowserWindow) {
   })
 
   ipcMain.handle('debug:save-log', async (_e, text: string) => {
-    return saveLogToFile(String(text || ''), mainWindow)
+    const denied = denyUnlessDeveloper()
+    if (denied) return denied
+    const fromDisk = readDecryptedSipLog(getTodayLogPath())
+    const payload = fromDisk.trim() ? fromDisk : String(text || '')
+    return saveLogToFile(payload, mainWindow)
   })
 
   ipcMain.handle('debug:open-logs-folder', async () => {
+    const denied = denyUnlessDeveloper()
+    if (denied) return denied
     const dir = openLogsFolder()
     if (dir) await shell.openPath(dir)
     return { success: !!dir, path: dir }
   })
 
   ipcMain.handle('debug:get-log-file-path', () => {
+    if (!developerSessionUnlocked) return ''
     return getTodayLogPath()
   })
 
@@ -473,22 +518,30 @@ export function initIpc(win: BrowserWindow) {
 
   // Call recordings
   ipcMain.handle('recording:get-default-path', () => {
+    if (!developerSessionUnlocked) return ''
     return getDefaultRecordingDir()
   })
 
   ipcMain.handle('recording:get-resolved-path', () => {
+    if (!developerSessionUnlocked) return ''
     return ensureRecordingDir()
   })
 
   ipcMain.handle('recording:pick-folder', async () => {
+    const denied = denyUnlessDeveloper()
+    if (denied) return denied
     return pickRecordingFolder(mainWindow)
   })
 
   ipcMain.handle('recording:open-folder', async () => {
+    const denied = denyUnlessDeveloper()
+    if (denied) return denied
     return openRecordingFolder()
   })
 
   ipcMain.handle('recording:reveal-file', async (_e, filePath: string) => {
+    const denied = denyUnlessDeveloper()
+    if (denied) return denied
     return revealRecordingFile(String(filePath || ''))
   })
 
@@ -509,7 +562,23 @@ export function initIpc(win: BrowserWindow) {
   })
 
   ipcMain.handle('auth:login', async (_e, username: string, password: string) => {
-    return postAuthLogin(String(username || ''), String(password || ''))
+    return postAuthLogin(String(username || ''), String(password || ''), currentAppVersion())
+  })
+
+  ipcMain.handle('auth:clear-session', async () => {
+    developerSessionUnlocked = false
+    try {
+      await hangupAllCalls()
+    } catch {
+      /* continue */
+    }
+    try {
+      await stopSipEngine()
+    } catch {
+      /* continue */
+    }
+    clearLoginSessionCache()
+    return getSettingsForRenderer(false)
   })
 
   ipcMain.handle('system:server-time', async () => {
@@ -538,11 +607,16 @@ export function initIpc(win: BrowserWindow) {
       _e,
       payload: { provinceId: number; nationalCode: string; extension: string }
     ) => {
-      return postReserveExtension({
+      const response = await postReserveExtension({
         provinceId: Number(payload?.provinceId),
         nationalCode: String(payload?.nationalCode || ''),
         extension: String(payload?.extension || ''),
+        appVersion: currentAppVersion(),
       })
+      if (response.ok && getSettings().dndEnabled) {
+        void reportDnd('start')
+      }
+      return response
     }
   )
 
@@ -552,6 +626,9 @@ export function initIpc(win: BrowserWindow) {
       _e,
       payload: { nationalCode: string; extension: string; provinceId?: number }
     ) => {
+      if (getSettings().dndEnabled) {
+        await reportDnd('end')
+      }
       return postLogoutExtension({
         nationalCode: String(payload?.nationalCode || ''),
         extension: String(payload?.extension || ''),
@@ -596,6 +673,11 @@ function setupSipCallbacks(engine: SipEngine, win: BrowserWindow) {
     win.webContents.send('sip:incoming-call', callInfo)
     sendWebhookForEvent('incoming_call', callInfo)
     emitIncomingCall(callInfo)
+    void reportCallEvent('incoming', {
+      callId: callInfo.callId || callInfo.id,
+      issabelId: callInfo.issabelId,
+      mobile: callInfo.remoteNumber,
+    })
   })
 
   engine.on('call-state', (data) => {
@@ -606,6 +688,13 @@ function setupSipCallbacks(engine: SipEngine, win: BrowserWindow) {
         sendWebhookForEvent('call_answered', call)
         emitCallAnswered(call)
         openScreenPop(call)
+        if (call.direction === 'inbound') {
+          void reportCallEvent('answered', {
+            callId: call.callId || call.id,
+            issabelId: call.issabelId,
+            mobile: call.remoteNumber,
+          })
+        }
       }
     }
     if (data.state === 'ended') {
@@ -618,7 +707,10 @@ function setupSipCallbacks(engine: SipEngine, win: BrowserWindow) {
   })
 
   engine.on('call-ended', (data) => {
-    win.webContents.send('sip:call-ended', data)
+    if (!data?.silent) {
+      win.webContents.send('sip:call-ended', data)
+    }
+    void reportEndedCall(data)
   })
 
   engine.on('transfer-status', (data) => {

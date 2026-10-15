@@ -62,6 +62,12 @@ export function Settings() {
       sessionStorage.removeItem(DEV_UNLOCK_SESSION_KEY)
       if (tab === 'debug') setTab('account')
     }
+    window.api.settings.get().then((s) => {
+      const loaded = s as unknown as AppSettings
+      setSettings(loaded)
+      setAccounts(loaded.accounts || [])
+      setActiveAccountId(loaded.activeAccountId || '')
+    })
   }
 
   const handleResetBuildDefaults = async () => {
@@ -86,8 +92,9 @@ export function Settings() {
   }
 
   const deleteAccount = async (id: string) => {
-    // Main process unregisters SIP if this was the active account
-    await window.api.accounts.remove(id)
+    const result = await window.api.accounts.remove(id)
+    const ok = result === true || (typeof result === 'object' && !!result?.success)
+    if (!ok) return
     const remaining = accounts.filter(a => a.id !== id)
     setAccounts(remaining)
     if (activeAccountId === id) {
@@ -157,7 +164,13 @@ export function Settings() {
             onUnregister={unregisterAccount}
           />
         )}
-        {tab === 'audio' && <AudioTab settings={settings} onUpdate={updateSettings} />}
+        {tab === 'audio' && (
+          <AudioTab
+            settings={settings}
+            onUpdate={updateSettings}
+            developerUnlocked={developerUnlocked}
+          />
+        )}
         {tab === 'advanced' && (
           <AdvancedTab
             settings={settings}
@@ -221,10 +234,15 @@ function AccountTab({
     stunServer: '',
     codecs: ['PCMU', 'PCMA', 'opus'],
     enabled: true,
+    origin: 'manual',
   }
 
   const handleSave = (account: SipAccount) => {
-    onSave({ ...account, id: account.id || randomId() })
+    onSave({
+      ...account,
+      id: account.id || randomId(),
+      origin: account.origin === 'login' ? 'login' : 'manual',
+    })
     setEditing(null)
     setShowNew(false)
   }
@@ -280,12 +298,14 @@ function AccountTab({
                   >
                     {t('settings.account.edit')}
                   </button>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); onDelete(account.id) }}
-                    className="text-xs text-text-secondary hover:text-error transition-colors"
-                  >
-                    {t('settings.account.delete')}
-                  </button>
+                  {account.origin !== 'login' && !String(account.id).startsWith('ext-') && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); onDelete(account.id) }}
+                      className="text-xs text-text-secondary hover:text-error transition-colors"
+                    >
+                      {t('settings.account.delete')}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -409,7 +429,15 @@ function AccountForm({
 // Audio Tab
 // ============================================================
 
-function AudioTab({ settings, onUpdate }: { settings: AppSettings; onUpdate: (key: string, value: unknown) => void }) {
+function AudioTab({
+  settings,
+  onUpdate,
+  developerUnlocked,
+}: {
+  settings: AppSettings
+  onUpdate: (key: string, value: unknown) => void
+  developerUnlocked: boolean
+}) {
   const { t } = useI18n()
   const [tones, setTones] = useState<Array<{ id: string; name: string; path: string; builtin: boolean }>>([])
   const [previewMsg, setPreviewMsg] = useState('')
@@ -623,6 +651,7 @@ function AudioTab({ settings, onUpdate }: { settings: AppSettings; onUpdate: (ke
         <p className="text-[11px] text-text-muted -mt-2">
           {t('settings.audio.recordingStereoHelp')}
         </p>
+        {developerUnlocked && (
         <div className="mt-3">
           <label className="block text-xs text-text-secondary mb-1.5">{t('settings.audio.recordingFolder')}</label>
           <p className="text-[11px] text-text-muted font-mono break-all mb-2" dir="ltr">
@@ -657,6 +686,7 @@ function AudioTab({ settings, onUpdate }: { settings: AppSettings; onUpdate: (ke
             ) : null}
           </div>
         </div>
+        )}
       </Section>
     </div>
   )

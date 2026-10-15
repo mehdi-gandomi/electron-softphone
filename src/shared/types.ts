@@ -18,6 +18,8 @@ export interface SipAccount {
   stunServer: string
   codecs: Codec[]
   enabled: boolean
+  /** login = reserved from operator login; cannot be deleted in Settings */
+  origin?: 'login' | 'manual'
 }
 
 export type Codec = 'PCMU' | 'PCMA' | 'opus'

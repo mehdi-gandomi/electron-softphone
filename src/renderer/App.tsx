@@ -198,41 +198,22 @@ function AppContent() {
       }
     }
 
-    // Remove the reserved SIP account so settings does not keep a released extension
     try {
-      const currentSettings = (await window.api.settings.get()) as AppSettings
-      const accountId =
-        currentSettings.activeAccountId ||
-        (extensionNumber ? `ext-${extensionNumber}` : '')
-      const account = currentSettings.accounts?.find(
-        (item) =>
-          item.id === accountId ||
-          item.username === reserved?.username ||
-          item.username === extensionNumber
-      )
-      if (account) {
-        await window.api.accounts.remove(account.id)
-        setSettings((prev) => {
-          if (!prev) return prev
-          return {
-            ...prev,
-            accounts: prev.accounts.filter((item) => item.id !== account.id),
-            activeAccountId:
-              prev.activeAccountId === account.id ? '' : prev.activeAccountId,
-          }
-        })
-      }
+      const next = (await window.api.auth.clearSession()) as AppSettings
+      setSettings(next)
     } catch {
-      // Ignore account cleanup failures during logout.
+      await persistUserAccess({
+        status: 'needs_login',
+        profile: null,
+        selectedExtensionId: '',
+        reservedExtension: null,
+      })
     }
-
-    await window.api.settings.set('authSession', null)
-    await persistUserAccess({
-      status: 'needs_login',
-      profile: null,
-      selectedExtensionId: '',
-      reservedExtension: null,
-    })
+    try {
+      sessionStorage.removeItem('voxphone-dev-unlocked')
+    } catch {
+      /* ignore */
+    }
     setPage('dialpad')
   }
 
@@ -290,6 +271,7 @@ function AppContent() {
       stunServer: existing?.stunServer || '',
       codecs: existing?.codecs || ['PCMU', 'PCMA', 'opus'],
       enabled: true,
+      origin: 'login',
     }
   }
 

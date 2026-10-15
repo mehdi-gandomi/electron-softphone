@@ -70,13 +70,25 @@ export async function revealRecordingFile(
   }
 }
 
+function isAllowedRecordingFile(filePath: string): boolean {
+  const resolved = path.resolve(filePath)
+  const roots = [path.resolve(getDefaultRecordingDir())]
+  const custom = getSettings().recordingPath?.trim()
+  if (custom) roots.push(path.resolve(custom))
+  return roots.some((root) => {
+    const file = process.platform === 'win32' ? resolved.toLowerCase() : resolved
+    const dir = process.platform === 'win32' ? root.toLowerCase() : root
+    return file === dir || file.startsWith(dir + path.sep)
+  })
+}
+
 export function recordingToDataUrl(filePath: string): {
   success: boolean
   dataUrl?: string
   error?: string
 } {
   try {
-    if (!filePath || !fs.existsSync(filePath)) {
+    if (!filePath || !isAllowedRecordingFile(filePath) || !fs.existsSync(filePath)) {
       return { success: false, error: 'File not found' }
     }
     const data = fs.readFileSync(filePath)

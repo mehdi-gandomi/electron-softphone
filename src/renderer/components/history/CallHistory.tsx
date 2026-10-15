@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { useHistoryStore } from '../../stores/historyStore'
 import { useI18n } from '../../lib/i18n'
 import { formatDate, formatDuration } from '../../lib/utils'
@@ -11,8 +11,13 @@ export function CallHistory() {
   const [filter, setFilter] = useState<Filter>('all')
   const [playingId, setPlayingId] = useState<string | null>(null)
   const [statusMsg, setStatusMsg] = useState('')
+  const [developerUnlocked, setDeveloperUnlocked] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const filtered = getFiltered(filter)
+
+  useEffect(() => {
+    window.api.settings.isDeveloperUnlocked().then(setDeveloperUnlocked).catch(() => {})
+  }, [])
 
   const stopPlayback = () => {
     if (audioRef.current) {
@@ -104,6 +109,7 @@ export function CallHistory() {
       <div className="flex items-center justify-between gap-2 mb-4">
         <h1 className="text-lg font-semibold text-text">{t('history.title')}</h1>
         <div className="flex items-center gap-2 flex-shrink-0">
+          {developerUnlocked && (
           <button
             type="button"
             onClick={() => window.api.recording.openFolder()}
@@ -111,6 +117,7 @@ export function CallHistory() {
           >
             {t('history.openRecordings')}
           </button>
+          )}
           {records.length > 0 && (
             <button onClick={clearAll} className="text-xs text-text-muted hover:text-error transition-colors">
               {t('history.clearAll')}
@@ -198,6 +205,7 @@ export function CallHistory() {
                     >
                       {playingId === record.id ? t('history.playingRecording') : t('history.playRecording')}
                     </button>
+                    {developerUnlocked && (
                     <button
                       type="button"
                       className="text-[10px] text-text-muted hover:text-text"
@@ -205,6 +213,7 @@ export function CallHistory() {
                     >
                       {t('history.showRecording')}
                     </button>
+                    )}
                   </div>
                 )}
               </div>

@@ -2,8 +2,8 @@ import { app, BrowserWindow, globalShortcut, ipcMain, session } from 'electron'
 import path from 'path'
 import { initIpc, stopSipEngine } from './ipc'
 import { createTray, destroyTray, isAppQuitting, getResourcePath } from './tray'
-import { getSettings } from './store'
-import { ensureDefaultRingtones } from './ringtone'
+import { getSettings, initSettingsStore } from './store'
+import { ensureDefaultRingtones, migratePlainSipLogs } from './ringtone'
 import { stopSocketServer } from './socketServer'
 
 let mainWindow: BrowserWindow | null = null
@@ -141,6 +141,9 @@ app.whenReady().then(() => {
   process.on('unhandledRejection', (err) => {
     console.error('Unhandled rejection (kept alive):', err)
   })
+
+  initSettingsStore()
+  migratePlainSipLogs()
 
   createWindow()
 

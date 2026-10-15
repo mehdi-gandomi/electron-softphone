@@ -35,7 +35,7 @@ declare global {
         list: () => Promise<SipAccount[]>
         add: (account: SipAccount) => Promise<boolean>
         update: (id: string, updates: Partial<SipAccount>) => Promise<boolean>
-        remove: (id: string) => Promise<boolean>
+        remove: (id: string) => Promise<{ success: boolean; error?: string } | boolean>
         setActive: (id: string) => Promise<boolean>
       }
       sip: {
@@ -171,6 +171,7 @@ declare global {
           json: unknown | null
           error?: string
         }>
+        clearSession: () => Promise<Record<string, unknown>>
       }
       system: {
         serverTime: () => Promise<{

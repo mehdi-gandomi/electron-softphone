@@ -137,6 +137,7 @@ export class SipEngine extends EventEmitter {
   // Last provisional / final response for retransmits
   private inboundRinging = new Map<string, SipMessage>()
   private inboundOk = new Map<string, SipMessage>()
+  private declinedInvites = new Map<string, SipMessage>()
   private okRetransmitTimers = new Map<string, ReturnType<typeof setInterval>>()
 
   // RTP media sessions per call
@@ -938,10 +939,10 @@ export class SipEngine extends EventEmitter {
     })
   }
 
-  private emitCallEnded(callId: string, forcedResult?: CallResult) {
+  private emitCallEnded(callId: string, forcedResult?: CallResult, options?: { silent?: boolean }) {
     const call = this.activeCalls.get(callId)
     if (!call) {
-      this.emit('call-ended', { callId, duration: 0 })
+      this.emit('call-ended', { callId, duration: 0, silent: Boolean(options?.silent) })
       return
     }
 
@@ -957,8 +958,11 @@ export class SipEngine extends EventEmitter {
             : 'no-answer')
 
     const recordingPath = this.recordingPaths.get(callId)
+    const silent = Boolean(options?.silent)
 
-    this.emitCallState(callId, 'ended')
+    if (!silent) {
+      this.emitCallState(callId, 'ended')
+    }
     this.emit('call-ended', {
       callId,
       duration: call.duration,
@@ -968,8 +972,10 @@ export class SipEngine extends EventEmitter {
       answered,
       result,
       codec: call.codec,
+      issabelId: call.issabelId,
       timestamp: call.startTime,
       recordingPath,
+      silent,
     })
 
     setTimeout(() => {
@@ -1482,10 +1488,19 @@ export class SipEngine extends EventEmitter {
 
     this.callSignalingAddr.set(callId, { host: rinfo.address, port: rinfo.port })
 
+    const declined = this.declinedInvites.get(callId)
+    if (declined) {
+      await this.transport.send(declined, rinfo.address, rinfo.port)
+      return
+    }
+
     // INVITE retransmit — do NOT invent a new To-tag or re-emit UI events
     const existing = this.activeCalls.get(callId)
     if (existing) {
       addLog('info', `INVITE retransmit for ${callId} (state=${existing.state})`)
+      if (existing.state === 'ended') {
+        return
+      }
       if (existing.state === 'active' || existing.state === 'holding') {
         await this.retransmitOk(callId)
         return
@@ -1560,6 +1575,32 @@ export class SipEngine extends EventEmitter {
 
     this.activeCalls.set(callId, callInfo)
     this.inboundInvites.set(callId, msg)
+
+    if (getSettings().dndEnabled) {
+      callInfo.state = 'ended'
+      callInfo.endTime = Date.now()
+      const busy: SipMessage = {
+        isRequest: false,
+        statusCode: 486,
+        reasonPhrase: 'Busy Here',
+        headers: {
+          'via': viaHeader,
+          'from': fromHeader,
+          'to': `${toHeader};tag=${toTag}`,
+          'call-id': callId,
+          'cseq': cseq,
+          'user-agent': 'VoxPhone/1.0',
+          'content-length': '0',
+        },
+        body: '',
+      }
+      this.declinedInvites.set(callId, busy)
+      setTimeout(() => this.declinedInvites.delete(callId), 40000)
+      addLog('info', `DND: sending 486 Busy Here to ${rinfo.address}:${rinfo.port}`)
+      await this.transport.send(busy, rinfo.address, rinfo.port)
+      this.emitCallEnded(callId, 'rejected', { silent: true })
+      return
+    }
 
     const tryingMsg: SipMessage = {
       isRequest: false,

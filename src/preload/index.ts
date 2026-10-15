@@ -24,7 +24,7 @@ export interface ElectronAPI {
     list: () => Promise<unknown[]>
     add: (account: unknown) => Promise<boolean>
     update: (id: string, updates: unknown) => Promise<boolean>
-    remove: (id: string) => Promise<boolean>
+    remove: (id: string) => Promise<{ success: boolean; error?: string } | boolean>
     setActive: (id: string) => Promise<boolean>
   }
 
@@ -173,6 +173,7 @@ export interface ElectronAPI {
       json: unknown | null
       error?: string
     }>
+    clearSession: () => Promise<Record<string, unknown>>
   }
 
   system: {
@@ -347,6 +348,7 @@ const api: ElectronAPI = {
   auth: {
     shiftInfo: (nationalCode) => ipcRenderer.invoke('auth:shift-info', nationalCode),
     login: (username, password) => ipcRenderer.invoke('auth:login', username, password),
+    clearSession: () => ipcRenderer.invoke('auth:clear-session'),
   },
 
   system: {

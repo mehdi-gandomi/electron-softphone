@@ -141,11 +141,15 @@ export function postShiftInfo(nationalCode: string): Promise<RemoteApiResponse> 
   })
 }
 
-export function postAuthLogin(username: string, password: string): Promise<RemoteApiResponse> {
-  return remoteJsonPost('/ecrc/api/emdad-phone/login', {
+export function postAuthLogin(
+  username: string,
+  password: string,
+  appVersion?: string
+): Promise<RemoteApiResponse> {
+  return remoteJsonPost('/ecrc/api/emdad-phone/login', withAppVersion({
     username: normalizeNationalCode(username),
     password,
-  })
+  }, appVersion))
 }
 
 export function getExtensionsStatus(provinceId: number): Promise<RemoteApiResponse> {
@@ -158,12 +162,19 @@ export function postReserveExtension(input: {
   provinceId: number
   nationalCode: string
   extension: string
+  appVersion?: string
 }): Promise<RemoteApiResponse> {
-  return remoteJsonPost('/ecrc/api/emdad-phone/extensions/reserve', {
-    province_id: input.provinceId,
-    national_code: normalizeNationalCode(input.nationalCode),
-    extension: String(input.extension).trim(),
-  })
+  return remoteJsonPost(
+    '/ecrc/api/emdad-phone/extensions/reserve',
+    withAppVersion(
+      {
+        province_id: input.provinceId,
+        national_code: normalizeNationalCode(input.nationalCode),
+        extension: String(input.extension).trim(),
+      },
+      input.appVersion
+    )
+  )
 }
 
 export function postLogoutExtension(input: {
@@ -179,4 +190,50 @@ export function postLogoutExtension(input: {
     body.province_id = input.provinceId
   }
   return remoteJsonPost('/ecrc/api/emdad-phone/logout-extension', body)
+}
+
+export function postCallEvent(input: {
+  nationalCode: string
+  extension?: string
+  event: 'incoming' | 'answered' | 'unanswered' | 'rejected'
+  callId: string
+  issabelId?: string
+  mobile?: string
+  durationSeconds?: number
+}): Promise<RemoteApiResponse> {
+  const body: Record<string, unknown> = {
+    national_code: normalizeNationalCode(input.nationalCode),
+    event: input.event,
+    call_id: input.callId,
+  }
+  if (input.extension) body.extension = input.extension
+  if (input.issabelId) body.issabel_id = input.issabelId
+  const mobile = String(input.mobile || '').trim()
+  if (mobile) body.mobile = mobile.slice(0, 32)
+  if (typeof input.durationSeconds === 'number' && Number.isFinite(input.durationSeconds)) {
+    body.duration_seconds = Math.max(0, Math.round(input.durationSeconds))
+  }
+  return remoteJsonPost('/ecrc/api/emdad-phone/call-events', body)
+}
+
+export function postDndEvent(input: {
+  nationalCode: string
+  extension?: string
+  action: 'start' | 'end'
+}): Promise<RemoteApiResponse> {
+  const body: Record<string, unknown> = {
+    national_code: normalizeNationalCode(input.nationalCode),
+    action: input.action,
+  }
+  if (input.extension) body.extension = input.extension
+  return remoteJsonPost('/ecrc/api/emdad-phone/dnd', body)
+}
+
+function withAppVersion(
+  body: Record<string, unknown>,
+  appVersion?: string
+): Record<string, unknown> {
+  const version = String(appVersion || '').trim()
+  if (version) body.app_version = version
+  return body
 }

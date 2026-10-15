@@ -2,6 +2,7 @@ import { app, clipboard, dialog } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { getSettings } from './store'
+import { decryptLogLine, encryptLogLine } from './secretBox'
 
 const LOG_DIR = () => path.join(app.getPath('userData'), 'logs')
 const RINGTONE_DIR = () => path.join(app.getPath('userData'), 'ringtones')
@@ -38,7 +39,26 @@ export function getTodayLogPath(): string {
   if (!dir) return ''
   const d = new Date()
   const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-  return path.join(dir, `sip-${stamp}.log`)
+  return path.join(dir, `sip-${stamp}.log.enc`)
+}
+
+export function migratePlainSipLogs(): void {
+  try {
+    const dir = ensureLogDir()
+    if (!dir) return
+    for (const name of fs.readdirSync(dir)) {
+      if (!/^sip-.*\.log$/.test(name)) continue
+      const src = path.join(dir, name)
+      const dest = `${src}.enc`
+      const text = fs.readFileSync(src, 'utf8')
+      const lines = text.split(/\r?\n/).filter((row) => row.length > 0)
+      const out = lines.map((row) => encryptLogLine(row)).join('\n')
+      fs.writeFileSync(dest, out ? `${out}\n` : '', 'utf8')
+      fs.unlinkSync(src)
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 export function appendSipLogLine(line: string, opts?: { force?: boolean }): void {
@@ -50,8 +70,28 @@ export function appendSipLogLine(line: string, opts?: { force?: boolean }): void
     }
     const file = getTodayLogPath()
     if (!file) return
-    fs.appendFileSync(file, line + '\n', 'utf8')
+    fs.appendFileSync(file, encryptLogLine(line) + '\n', 'utf8')
   } catch {}
+}
+
+export function readDecryptedSipLog(filePath: string): string {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return ''
+    const text = fs.readFileSync(filePath, 'utf8')
+    return text
+      .split(/\r?\n/)
+      .filter((row) => row.length > 0)
+      .map((row) => {
+        try {
+          return decryptLogLine(row)
+        } catch {
+          return row
+        }
+      })
+      .join('\n')
+  } catch {
+    return ''
+  }
 }
 
 export async function saveLogToFile(
