@@ -4,6 +4,7 @@ import { initIpc, stopSipEngine } from './ipc'
 import { createTray, destroyTray, isAppQuitting, getResourcePath } from './tray'
 import { getSettings, initSettingsStore } from './store'
 import { ensureDefaultRingtones, migratePlainSipLogs } from './ringtone'
+import { syncOperatorAppVersion } from './operatorMetrics'
 import { stopSocketServer } from './socketServer'
 
 let mainWindow: BrowserWindow | null = null
@@ -144,6 +145,7 @@ app.whenReady().then(() => {
 
   initSettingsStore()
   migratePlainSipLogs()
+  void syncOperatorAppVersion()
 
   createWindow()
 

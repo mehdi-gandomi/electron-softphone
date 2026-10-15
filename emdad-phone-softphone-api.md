@@ -18,6 +18,8 @@ Example: `https://example.com/ecrc/api/emdad-phone/login`
 | `POST` | `/extensions/reserve` | Reserve an extension |
 | `GET` | `/extensions/status` | Free/used list for a province |
 | `POST` | `/logout-extension` | Release a reservation |
+| `GET` | `/call-stats` | Today’s operator call stats (includes `app_version`) |
+| `POST` | `/call-stats/app-version` | Set `app_version` on today’s stats row |
 
 Send `Accept: application/json` and `Content-Type: application/json` on POST bodies.
 
@@ -374,6 +376,53 @@ No extensions for that province:
   "message": "رزرو فعالی برای این کدملی و داخلی یافت نشد"
 }
 ```
+
+---
+
+## Daily operator call stats + app version
+
+Public JSON, same envelope as the other emdad-phone routes. Identity is **national code**. Date is **Asia/Tehran** `YYYY-MM-DD` (omit `date` to use today).
+
+`app_version` in JSON is `operator_daily_call_stats.softphone_version`. `incoming` / `unanswered` / `rejected` come from that daily row. `answered` is the count of answered rows in `operator_softphone_calls` for that day. `extension` is the value the client sent, otherwise the latest call or the active reservation.
+
+The softphone GETs on launch (and after login / reserve) and POSTs when `app_version` is null or different from `app.getVersion()`.
+
+### `GET /call-stats`
+
+Query: `national_code` (required), `date` (optional, default today Tehran).
+
+A missing daily row still returns **200** with zeros and `app_version: null`.
+
+**200**
+
+```json
+{
+  "status": "success",
+  "data": {
+    "date": "2026-10-15",
+    "national_code": "0012345678",
+    "extension": "301",
+    "app_version": "1.0.21",
+    "incoming": 12,
+    "answered": 9,
+    "unanswered": 2,
+    "rejected": 1
+  }
+}
+```
+
+### `POST /call-stats/app-version`
+
+```json
+{
+  "national_code": "0012345678",
+  "app_version": "1.0.22",
+  "extension": "301",
+  "date": "2026-10-15"
+}
+```
+
+`extension` and `date` optional. Upserts today’s `operator_daily_call_stats` row (`softphone_version`). Returns the same `data` shape as GET.
 
 ---
 

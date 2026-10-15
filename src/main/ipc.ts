@@ -47,7 +47,7 @@ import {
   setCallHistory,
 } from './callHistory'
 import { postAuthLogin, postShiftInfo, getExtensionsStatus, postReserveExtension, postLogoutExtension } from './remoteApi'
-import { currentAppVersion, reportCallEvent, reportDnd, reportEndedCall } from './operatorMetrics'
+import { currentAppVersion, reportCallEvent, reportDnd, reportEndedCall, syncOperatorAppVersion } from './operatorMetrics'
 import { fetchEmdadServerTime } from './clockCheck'
 import {
   syncSocketServerFromSettings,
@@ -117,6 +117,9 @@ export function initIpc(win: BrowserWindow) {
     }
     if (key === 'dndEnabled') {
       void reportDnd(value ? 'start' : 'end')
+    }
+    if (key === 'userAccess') {
+      void syncOperatorAppVersion()
     }
     return true
   })
@@ -615,6 +618,9 @@ export function initIpc(win: BrowserWindow) {
       })
       if (response.ok && getSettings().dndEnabled) {
         void reportDnd('start')
+      }
+      if (response.ok) {
+        void syncOperatorAppVersion()
       }
       return response
     }

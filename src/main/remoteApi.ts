@@ -192,6 +192,31 @@ export function postLogoutExtension(input: {
   return remoteJsonPost('/ecrc/api/emdad-phone/logout-extension', body)
 }
 
+export function getCallStats(input: {
+  nationalCode: string
+  date?: string
+}): Promise<RemoteApiResponse> {
+  return remoteJsonGet('/ecrc/api/emdad-phone/call-stats', {
+    national_code: normalizeNationalCode(input.nationalCode),
+    date: input.date,
+  })
+}
+
+export function postCallStatsAppVersion(input: {
+  nationalCode: string
+  appVersion: string
+  extension?: string
+  date?: string
+}): Promise<RemoteApiResponse> {
+  const body: Record<string, unknown> = {
+    national_code: normalizeNationalCode(input.nationalCode),
+    app_version: String(input.appVersion || '').trim(),
+  }
+  if (input.extension) body.extension = String(input.extension).trim()
+  if (input.date) body.date = input.date
+  return remoteJsonPost('/ecrc/api/emdad-phone/call-stats/app-version', body)
+}
+
 export function postCallEvent(input: {
   nationalCode: string
   extension?: string
