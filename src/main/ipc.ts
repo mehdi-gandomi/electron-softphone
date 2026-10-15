@@ -215,6 +215,10 @@ export function initIpc(win: BrowserWindow) {
         setupSipCallbacks(sipEngine, win)
       }
 
+      if (sipEngine.isRegistered()) {
+        return { success: true }
+      }
+
       await sipEngine.configure(account)
       await sipEngine.start()
       await sipEngine.register()

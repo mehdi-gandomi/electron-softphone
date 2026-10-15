@@ -84,6 +84,7 @@ export class SipEngine extends EventEmitter {
   private regServer = ''
   private regServerPort = 5060
   private registered = false
+  private refreshFailCount = 0
   /** After a no-response timeout, one retry with the socket on 0.0.0.0. */
   private anyBindFallbackUsed = false
 
@@ -178,10 +179,15 @@ export class SipEngine extends EventEmitter {
     })
   }
 
+  isRegistered(): boolean {
+    return this.registered
+  }
+
   async start(): Promise<void> {
     addLog('info', `Starting SIP engine on ${this.localIp}...`)
     if (this.transport.isStarted()) {
-      await this.transport.stop()
+      addLog('info', 'SIP transport already listening; skip socket restart')
+      return
     }
     this.rebuildTransportBoundToLocalIp()
     await this.transport.start()
@@ -235,7 +241,7 @@ export class SipEngine extends EventEmitter {
     addLog('info', `SIP socket bind address: ${this.bindAddress}`)
   }
 
-  async register(): Promise<void> {
+  async register(opts?: { refresh?: boolean }): Promise<void> {
     if (!this.account) {
       addLog('error', 'Cannot register: no account configured')
       throw new Error('No account configured')
@@ -247,13 +253,18 @@ export class SipEngine extends EventEmitter {
     }
 
     const a = this.account
-    this.registered = false
+    const refresh = Boolean(opts?.refresh && this.regCallId && this.registered)
     this.clearRegTimeout()
 
     this.regBranch = generateBranch()
-    this.regFromTag = generateTag()
-    this.regCallId = generateCallId()
-    this.regCSeq = generateCSeq()
+    if (refresh) {
+      this.regCSeq++
+    } else {
+      this.registered = false
+      this.regFromTag = generateTag()
+      this.regCallId = generateCallId()
+      this.regCSeq = generateCSeq()
+    }
 
     const fromUri = buildSipUri(a.username, a.domain || a.sipServer)
     const requestUri = buildSipUri(a.username, a.sipServer, a.localPort || 5060)
@@ -283,7 +294,9 @@ export class SipEngine extends EventEmitter {
       body: '',
     }
 
-    this.emit('registration-status', { status: 'connecting', expires: 0 })
+    if (!refresh) {
+      this.emit('registration-status', { status: 'connecting', expires: 0 })
+    }
 
     try {
       await this.transport.send(msg, target.host, target.port)
@@ -301,14 +314,27 @@ export class SipEngine extends EventEmitter {
   private armRegTimeout() {
     this.clearRegTimeout()
     this.regTimeout = setTimeout(() => {
-      if (this.registered) return
       void this.onRegTimeout()
     }, 12000)
   }
 
   private async onRegTimeout() {
-    if (this.registered) return
     const target = this.account ? this.getSignalTarget() : { host: '?', port: 0 }
+    if (this.registered) {
+      this.refreshFailCount += 1
+      addLog('info', `Keepalive REGISTER timed out (${this.refreshFailCount}/3); retrying`)
+      if (this.refreshFailCount >= 3) {
+        this.registered = false
+        this.emit('registration-status', {
+          status: 'failed',
+          expires: 0,
+          errorMessage: `No response from SIP server ${target.host}:${target.port} (timeout 12s). Check server address, port, firewall, and UDP connectivity.`,
+        })
+        return
+      }
+      this.startRegTimer(10)
+      return
+    }
     const recovered = await this.tryAnyBindFallback(
       `no response from ${target.host}:${target.port} (timeout 12s)`
     )
@@ -398,12 +424,14 @@ export class SipEngine extends EventEmitter {
 
   private startRegTimer(expires: number) {
     this.stopRegTimer()
-    const reRegTime = Math.floor(expires * 0.75) * 1000
-    addLog('info', `Re-register in ${Math.floor(reRegTime / 1000)}s (expires=${expires}s)`)
+    const granted = Number.isFinite(expires) && expires > 0 ? expires : this.regExpires || 300
+    // NAT mappings often die in <60s. Refresh well before expires, at least every 25s.
+    const refreshSec = Math.min(25, Math.max(15, Math.floor(granted * 0.4)))
+    addLog('info', `Re-register in ${refreshSec}s (server expires=${granted}s)`)
     this.regTimer = setTimeout(() => {
-      addLog('info', 'Re-registering (timer)')
-      this.register()
-    }, reRegTime)
+      addLog('info', 'Re-registering (keepalive)')
+      void this.register({ refresh: true })
+    }, refreshSec * 1000)
   }
 
   private stopRegTimer() {
@@ -2003,14 +2031,23 @@ export class SipEngine extends EventEmitter {
 
       addLog('info', `Registration SUCCESS (expires=${expires}s)`)
       this.registered = true
+      this.refreshFailCount = 0
       this.startRegTimer(expires)
       this.emit('registration-status', { status: 'registered', expires })
       return
     }
 
-    this.registered = false
     const errorMessage = `Registration failed: ${statusCode} ${msg.reasonPhrase || 'Unknown error'}`
     addLog('error', errorMessage)
+    if (this.registered) {
+      this.refreshFailCount += 1
+      if (this.refreshFailCount < 3) {
+        addLog('info', `Keepalive REGISTER failed (${this.refreshFailCount}/3); remaining registered and retrying`)
+        this.startRegTimer(15)
+        return
+      }
+    }
+    this.registered = false
     this.emit('registration-status', {
       status: 'failed',
       expires: 0,

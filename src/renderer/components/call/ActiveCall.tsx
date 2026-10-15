@@ -41,21 +41,43 @@ function isTransferNoAnswer(message?: string): boolean {
   )
 }
 
+function isEstablished(state: CallInfo['state']) {
+  return (
+    state === 'active' ||
+    state === 'holding' ||
+    state === 'connecting' ||
+    state === 'outgoing' ||
+    state === 'ringing'
+  )
+}
+
 export function ActiveCall() {
   const calls = useCallStore((s) => s.calls)
+  const incomingCall = useCallStore((s) => s.incomingCall)
   const list = Array.from(calls.values())
-  const live = list.find(
-    (c) => c.state === 'active' || c.state === 'holding' || c.state === 'connecting' || c.state === 'outgoing' || c.state === 'ringing'
-  )
+  const live =
+    list.find((c) => isEstablished(c.state)) ||
+    list.find((c) => c.state === 'incoming')
   const endedNotice = list.find((c) => c.state === 'ended' && c.endReason)
   const activeCall = live || endedNotice
+  const waitingCall =
+    activeCall && isEstablished(activeCall.state)
+      ? list.find((c) => c.state === 'incoming' && c.id !== activeCall.id) ||
+        (incomingCall && incomingCall.id !== activeCall.id ? incomingCall : null)
+      : null
 
   if (!activeCall) return null
 
-  return <ActiveCallPanel call={activeCall} />
+  return <ActiveCallPanel call={activeCall} waitingCall={waitingCall} />
 }
 
-function ActiveCallPanel({ call }: { call: CallInfo }) {
+function ActiveCallPanel({
+  call,
+  waitingCall,
+}: {
+  call: CallInfo
+  waitingCall?: CallInfo | null
+}) {
   const { t, isRtl, locale } = useI18n()
   const [duration, setDuration] = useState(0)
   const [showDtmf, setShowDtmf] = useState(false)
@@ -152,6 +174,17 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
       window.api.sip.holdCall(call.id)
     }
   }, [call.id, call.isOnHold, call.state])
+
+  const handleHangupAndAnswer = useCallback(async () => {
+    if (!waitingCall) return
+    const waitingId = waitingCall.id
+    const currentId = call.id
+    await window.api.sip.hangupCall(currentId)
+    const result = await window.api.sip.answerCall(waitingId)
+    if (!result?.success) {
+      console.error('answer waiting call failed', result)
+    }
+  }, [call.id, waitingCall])
 
   const handleHangup = useCallback(() => {
     window.api.sip.hangupCall(call.id)
@@ -258,6 +291,20 @@ function ActiveCallPanel({ call }: { call: CallInfo }) {
       dir={isRtl ? 'rtl' : 'ltr'}
     >
       <div className="w-[380px] max-w-[92vw] max-h-[92vh] overflow-y-auto bg-bg-surface emergency-panel rounded-3xl p-6 shadow-2xl animate-scale-in">
+        {waitingCall && (
+          <div className="mb-4 -mt-1 flex items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2">
+            <p className="min-w-0 flex-1 text-[11px] font-semibold text-warning leading-snug">
+              {t('call.waitingLine', { number: waitingCall.remoteNumber || waitingCall.remoteName || '' })}
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleHangupAndAnswer()}
+              className="flex-shrink-0 rounded-lg bg-success px-2 py-1 text-[10px] font-bold text-text-inverse hover:bg-success-hover active:scale-95"
+            >
+              {t('call.hangupAndAnswer')}
+            </button>
+          </div>
+        )}
         <div className="text-center mb-1">
           <p className="text-[11px] text-accent font-semibold mb-2">
             {failed ? t('call.resultTitle') : t('call.activeTitle')}

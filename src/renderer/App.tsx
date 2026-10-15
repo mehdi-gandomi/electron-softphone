@@ -419,12 +419,13 @@ function AppContent() {
       let existing = store.calls.get(data.callId)
 
       if (data.call) {
-        if (existing) {
-          updateCall(data.callId, { ...data.call, state: data.state })
+        const id = data.call.id || data.callId
+        if (existing || store.calls.get(id)) {
+          updateCall(id, { ...data.call, state: data.state })
         } else {
           addCall({ ...data.call, state: data.state })
         }
-        existing = useCallStore.getState().calls.get(data.callId)
+        existing = useCallStore.getState().calls.get(id)
       } else if (!existing) {
         try {
           const call = await api.sip.getCall(data.callId)
@@ -443,9 +444,14 @@ function AppContent() {
         setCallState(data.callId, data.state)
       }
 
-      if (data.state === 'ended') {
+      if (data.state === 'active' || data.state === 'holding' || data.state === 'ended') {
         const incoming = useCallStore.getState().incomingCall
-        if (incoming?.id === data.callId) setIncomingCall(null)
+        if (incoming?.id === data.callId || incoming?.id === data.call?.id) {
+          setIncomingCall(null)
+        }
+      }
+
+      if (data.state === 'ended') {
         closeIncomingCallNotification()
         const endedCall = data.call || useCallStore.getState().calls.get(data.callId)
         const holdMs = endedCall?.endReason ? 5000 : 1500
@@ -473,7 +479,7 @@ function AppContent() {
           useSipStore.getState().setStatus(
             'disconnected',
             0,
-            result.error || t('app.notConnected')
+            result.error || 'اتصال برقرار نیست. یک حساب SIP در تنظیمات اضافه کنید.'
           )
         }
       })
@@ -486,7 +492,7 @@ function AppContent() {
       api.off('sip:call-state', onCallState)
       api.off('sip:call-ended', onCallEnded)
     }
-  }, [clockPassed, t, setIncomingCall, setCallState, addCall, removeCall, updateCall])
+  }, [clockPassed, setIncomingCall, setCallState, addCall, removeCall, updateCall])
 
   if (!settings) {
     return <div className="h-screen flex items-center justify-center text-sm text-text-muted">{t('settings.loading')}</div>
@@ -515,7 +521,8 @@ function AppContent() {
       c.state === 'active' ||
       c.state === 'holding' ||
       c.state === 'outgoing' ||
-      c.state === 'ringing'
+      c.state === 'ringing' ||
+      c.state === 'incoming'
   )
   const canChangeExtension =
     userAccess.status === 'logged_in' &&

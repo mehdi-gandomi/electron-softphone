@@ -4,10 +4,35 @@ import { useCallStore } from '../../stores/callStore'
 import { useI18n } from '../../lib/i18n'
 import { applyOutputSink, normalizeDeviceId } from '../../lib/audioDevices'
 
+function hasEstablishedCall(incomingId?: string) {
+  return Array.from(useCallStore.getState().calls.values()).some(
+    (c) =>
+      c.id !== incomingId &&
+      (c.state === 'active' ||
+        c.state === 'holding' ||
+        c.state === 'outgoing' ||
+        c.state === 'ringing' ||
+        c.state === 'connecting')
+  )
+}
+
 export function IncomingCall() {
   const { t, isRtl } = useI18n()
   const incomingCall = useCallStore((s) => s.incomingCall)
   const setIncomingCall = useCallStore((s) => s.setIncomingCall)
+  const calls = useCallStore((s) => s.calls)
+  const waitingOnActiveCall = Boolean(
+    incomingCall &&
+      Array.from(calls.values()).some(
+        (c) =>
+          c.id !== incomingCall.id &&
+          (c.state === 'active' ||
+            c.state === 'holding' ||
+            c.state === 'outgoing' ||
+            c.state === 'ringing' ||
+            c.state === 'connecting')
+      )
+  )
   const ringCtxRef = useRef<AudioContext | null>(null)
   const ringTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
@@ -129,7 +154,10 @@ export function IncomingCall() {
   const answeringRef = useRef(false)
 
   useEffect(() => {
-    if (!incomingCall) return
+    if (!incomingCall || waitingOnActiveCall) {
+      stopRingtone()
+      return
+    }
     answeringRef.current = false
     startRingtone()
     const callId = incomingCall.id
@@ -137,13 +165,14 @@ export function IncomingCall() {
       if (answeringRef.current) return
       const current = useCallStore.getState().incomingCall
       if (!current || current.id !== callId) return
+      if (hasEstablishedCall(callId)) return
       void handleReject()
     }, 30000)
     return () => {
       clearTimeout(timer)
       stopRingtone()
     }
-  }, [incomingCall?.id])
+  }, [incomingCall?.id, waitingOnActiveCall])
 
   const handleAnswer = useCallback(async () => {
     if (!incomingCall) return
@@ -156,8 +185,8 @@ export function IncomingCall() {
       console.error('answerCall failed', result)
       return
     }
-    setIncomingCall(null)
-  }, [incomingCall, setIncomingCall, stopRingtone])
+    // Keep the incoming overlay until call-state becomes active so ActiveCall is already live.
+  }, [incomingCall, stopRingtone])
 
   const handleReject = useCallback(async () => {
     if (!incomingCall || answeringRef.current) return
@@ -166,7 +195,7 @@ export function IncomingCall() {
     setIncomingCall(null)
   }, [incomingCall, setIncomingCall, stopRingtone])
 
-  if (!incomingCall) return null
+  if (!incomingCall || waitingOnActiveCall) return null
 
   const displayName = incomingCall.remoteName || incomingCall.remoteNumber
 
