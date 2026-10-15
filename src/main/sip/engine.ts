@@ -17,7 +17,9 @@ import {
   resolveLocalIpToward,
   rewriteViasForResponse,
 } from './helpers'
+import { resolveCallerNumber, sipUserFromUriHeader } from './callerId'
 import { getHeader, getHeaderAll, type SipMessage } from './message'
+import { extractIssabelUniqueId, listCustomSipHeaders } from './issabelId'
 import { AudioSession } from '../rtp/session'
 import { getSettings } from '../store'
 import { CallRecorder } from '../recording'
@@ -31,19 +33,6 @@ const CODEC_MAP: Record<string, { id: number; clockRate: number; channels?: numb
 
 /** Codecs we can actually encode/decode in RTP today */
 const MEDIA_CODECS: Codec[] = ['PCMU', 'PCMA']
-
-/** Caller user from From / PAI / RPID; Issabel often omits angle brackets. */
-function sipUserFromUriHeader(header: string): string {
-  const raw = header.trim()
-  if (!raw) return ''
-  const angled = raw.match(/<(?:sip|sips):([^@>;]+)@/i)
-  if (angled) return decodeURIComponent(angled[1])
-  const bare = raw.match(/(?:sip|sips):([^@>;]+)@/i)
-  if (bare) return decodeURIComponent(bare[1])
-  const tel = raw.match(/<tel:([^>;]+)>/i)
-  if (tel) return tel[1].replace(/\s+/g, '')
-  return ''
-}
 
 function looksLikeIpv4(value: string): boolean {
   return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value.trim())
@@ -71,14 +60,6 @@ function classifyCallFailure(
   if (statusCode === 603 || phrase.includes('decline') || phrase.includes('reject')) return 'declined'
   if (statusCode === 480 || statusCode === 408) return 'unavailable'
   return 'failed'
-}
-
-function firstSipUser(headers: string[]): string {
-  for (const header of headers) {
-    const user = sipUserFromUriHeader(header)
-    if (isUsablePhoneUser(user)) return user
-  }
-  return ''
 }
 
 export class SipEngine extends EventEmitter {
@@ -1519,7 +1500,17 @@ export class SipEngine extends EventEmitter {
     const paiHeader = getHeader(msg, 'p-asserted-identity') || ''
     const rpidHeader = getHeader(msg, 'remote-party-id') || ''
     const diversionHeader = getHeader(msg, 'diversion') || ''
-    const remoteUser = firstSipUser([paiHeader, rpidHeader, fromHeader, diversionHeader])
+    const remoteUser = resolveCallerNumber({
+      pai: paiHeader,
+      rpid: rpidHeader,
+      ppi: getHeader(msg, 'p-preferred-identity') || '',
+      from: fromHeader,
+      diversion: diversionHeader,
+      extra: [getHeader(msg, 'x-caller-id') || '', getHeader(msg, 'caller-id') || ''],
+    })
+    if (!remoteUser) {
+      addLog('info', `Incoming caller number missing pai=${paiHeader} rpid=${rpidHeader} from=${fromHeader}`)
+    }
     const displayNameMatch = fromHeader.match(/"([^"]+)"/)
     const remoteName = displayNameMatch ? displayNameMatch[1] : remoteUser
     const toUser = sipUserFromUriHeader(toHeader)
@@ -1547,7 +1538,16 @@ export class SipEngine extends EventEmitter {
     const toTag = generateTag()
 
     const issabelHeader = getSettings().screenPop?.issabelHeader || 'X-UniqueID'
-    const issabelId = (issabelHeader ? getHeader(msg, issabelHeader) : '') || ''
+    const issabelId = extractIssabelUniqueId(msg, issabelHeader)
+    const customHeaders = listCustomSipHeaders(msg)
+    if (issabelId) {
+      addLog('info', `Issabel uniqueid=${issabelId} (header ${issabelHeader})`)
+    } else {
+      addLog(
+        'info',
+        `Issabel uniqueid missing on INVITE. Asterisk 1.8 chan_sip: SIPAddHeader(X-UniqueID: \${UNIQUEID}) before Dial. Asterisk 16/18 PJSIP: Set(PJSIP_HEADER(add,X-UniqueID)=\${UNIQUEID}). Custom headers: ${customHeaders || '(none)'}`,
+      )
+    }
 
     const callInfo: CallInfo = {
       id: callId,
@@ -2190,6 +2190,15 @@ export class SipEngine extends EventEmitter {
       const contactUri = contact.match(/<(sip:[^>]+)>/i)?.[1] || contact.match(/(sip:[^\s;>]+)/i)?.[1]
       if (ctx && contactUri) {
         ctx.remoteContact = contactUri
+      }
+
+      if (!call.issabelId) {
+        const issabelHeader = getSettings().screenPop?.issabelHeader || 'X-UniqueID'
+        const fromResponse = extractIssabelUniqueId(msg, issabelHeader)
+        if (fromResponse) {
+          call.issabelId = fromResponse
+          addLog('info', `Issabel uniqueid=${fromResponse} (from ${statusCode} response)`)
+        }
       }
 
       // re-INVITE (hold/unhold) — ACK only, keep existing media

@@ -51,6 +51,7 @@ type CallEndedPayload = {
   codec?: CallInfo['codec']
   timestamp?: number
   recordingPath?: string
+  issabelId?: string
 }
 
 type CallStatePayload = {
@@ -80,6 +81,7 @@ function recordCallHistory(payload: CallEndedPayload, existing?: CallInfo | null
     timestamp: payload.timestamp || existing?.startTime || Date.now(),
     codec: payload.codec || existing?.codec,
     recordingPath: payload.recordingPath,
+    issabelId: payload.issabelId || existing?.issabelId,
   }
 
   if (!record.number) return

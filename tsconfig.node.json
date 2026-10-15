@@ -8,5 +8,6 @@
     "strict": true,
     "outDir": "./out"
   },
-  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "config/**/*.json"]
+  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "config/**/*.json"],
+  "exclude": ["src/**/*.test.ts"]
 }

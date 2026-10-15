@@ -121,6 +121,8 @@ export interface CallRecord {
   codec?: Codec
   /** Absolute path to mixed WAV when auto-record captured this call */
   recordingPath?: string
+  /** Issabel/Asterisk CDR uniqueid when present on the SIP INVITE */
+  issabelId?: string
 }
 
 // --- Settings ---
@@ -352,6 +354,7 @@ export interface IpcMessages {
     codec?: Codec
     timestamp?: number
     recordingPath?: string
+    issabelId?: string
   }
   'sip:dtmf-sent': { callId: string; digit: string }
   'sip:audio-device-changed': { devices: AudioDevice[] }

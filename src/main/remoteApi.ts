@@ -207,7 +207,8 @@ export function postCallEvent(input: {
     call_id: input.callId,
   }
   if (input.extension) body.extension = input.extension
-  if (input.issabelId) body.issabel_id = input.issabelId
+  const issabelId = String(input.issabelId || '').trim()
+  if (issabelId && issabelId.toLowerCase() !== 'null') body.issabel_id = issabelId
   const mobile = String(input.mobile || '').trim()
   if (mobile) body.mobile = mobile.slice(0, 32)
   if (typeof input.durationSeconds === 'number' && Number.isFinite(input.durationSeconds)) {

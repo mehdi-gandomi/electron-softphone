@@ -1424,9 +1424,14 @@ function ApiTab({
           </Section>
 
           <Section title={t('settings.api.screenPop')}>
-            <p className="text-xs text-text-muted mb-3">
-              {t('settings.api.screenPopHelp')}{' '}
-              <span className="font-mono">Set(PJSIP_HEADER(add,X-UniqueID)=${'${CHANNEL(uniqueid)}'})</span>.
+            <p className="text-xs text-text-muted mb-2">{t('settings.api.screenPopHelp')}</p>
+            <p className="text-[11px] text-text-muted mb-1">{t('settings.api.issabelDialplan18')}</p>
+            <p className="text-[11px] font-mono text-text-secondary mb-2 break-all" dir="ltr">
+              SIPAddHeader(X-UniqueID: ${'${UNIQUEID}'})
+            </p>
+            <p className="text-[11px] text-text-muted mb-1">{t('settings.api.issabelDialplanPjsip')}</p>
+            <p className="text-[11px] font-mono text-text-secondary mb-3 break-all" dir="ltr">
+              Set(PJSIP_HEADER(add,X-UniqueID)=${'${UNIQUEID}'})
             </p>
             <Toggle label={t('settings.api.enableScreenPop')} checked={screenPop.enabled} onChange={(v) => updateScreenPop({ enabled: v })} />
             <div className="mt-3 space-y-3">
