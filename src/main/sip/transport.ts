@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events'
 import dgram from 'dgram'
-import { parseSipMessage, buildSipMessage, getHeader, type SipMessage, type SipHeaders } from './message'
+import { parseSipMessage, buildSipMessage, summarizeSipMessage, type SipMessage } from './message'
 import { appendSipLogLine } from '../ringtone'
 
 export interface TransportConfig {
@@ -16,7 +16,7 @@ export const sipLogBuffer: Array<{
   raw?: string
 }> = []
 
-const MAX_LOG = 500
+const MAX_LOG = 2000
 
 export function addLog(direction: 'sent' | 'recv' | 'error' | 'info', message: string, raw?: string) {
   const entry = { timestamp: Date.now(), direction, message, raw }
@@ -61,10 +61,11 @@ export class SipTransport extends EventEmitter {
       this.socket.on('message', (data: Buffer, rinfo: dgram.RemoteInfo) => {
         try {
           const msg = parseSipMessage(data)
-          const summary = msg.isRequest
-            ? `${msg.method} ${msg.uri}`
-            : `${msg.statusCode} ${msg.reasonPhrase}`
-          addLog('recv', `From ${rinfo.address}:${rinfo.port} - ${summary}`, data.toString('utf8'))
+          addLog(
+            'recv',
+            `From ${rinfo.address}:${rinfo.port} - ${summarizeSipMessage(msg)}`,
+            data.toString('utf8')
+          )
           this.emit('message', msg, rinfo)
         } catch (err) {
           addLog('error', `Parse error from ${rinfo.address}:${rinfo.port}: ${err}`)
@@ -129,11 +130,7 @@ export class SipTransport extends EventEmitter {
       }
 
       const data = buildSipMessage(msg)
-      const summary = msg.isRequest
-        ? `${msg.method} ${msg.uri}`
-        : `${msg.statusCode} ${msg.reasonPhrase}`
-
-      addLog('sent', `To ${host}:${port} - ${summary}`, data.toString('utf8'))
+      addLog('sent', `To ${host}:${port} - ${summarizeSipMessage(msg)}`, data.toString('utf8'))
 
       this.socket.send(data, 0, data.length, port, host, (err) => {
         if (err) {

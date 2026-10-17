@@ -39,7 +39,8 @@ export function DebugLog() {
   const { t } = useI18n()
   const [logs, setLogs] = useState<LogEntry[]>([])
   const [autoRefresh, setAutoRefresh] = useState(true)
-  const [filter, setFilter] = useState<'all' | 'sent' | 'recv' | 'error' | 'info'>('all')
+  const [filter, setFilter] = useState<'all' | 'sent' | 'recv' | 'error' | 'info' | 'call'>('all')
+  const [search, setSearch] = useState('')
   const [selectedLog, setSelectedLog] = useState<LogEntry | null>(null)
   const [showRaw, setShowRaw] = useState(false)
   const [copyDone, setCopyDone] = useState(false)
@@ -68,8 +69,18 @@ export function DebugLog() {
     return () => clearInterval(interval)
   }, [autoRefresh])
 
-  const filtered = filter === 'all' ? logs : logs.filter((l) => l.direction === filter)
+  const needle = search.trim().toLowerCase()
+  const filtered = logs.filter((l) => {
+    if (filter === 'call' && !l.message.includes('[call]')) return false
+    if (filter !== 'all' && filter !== 'call' && l.direction !== filter) return false
+    if (!needle) return true
+    return (
+      l.message.toLowerCase().includes(needle) ||
+      (l.raw || '').toLowerCase().includes(needle)
+    )
+  })
   const errorCount = logs.filter((l) => l.direction === 'error').length
+  const callCount = logs.filter((l) => l.message.includes('[call]')).length
 
   const directionColor = (dir: string) => {
     switch (dir) {
@@ -118,7 +129,7 @@ export function DebugLog() {
   }
 
   const handleCopy = async () => {
-    const text = logsToText(filter === 'all' ? logs : filtered)
+    const text = logsToText(filtered)
     try {
       const ok = await window.api.clipboard.writeText(text)
       if (!ok) throw new Error('clipboard failed')
@@ -147,6 +158,7 @@ export function DebugLog() {
 
   const filterLabels: Record<typeof filter, string> = {
     all: t('debug.filter.all'),
+    call: t('debug.filter.call'),
     sent: t('debug.filter.sent'),
     recv: t('debug.filter.recv'),
     error: t('debug.filter.error'),
@@ -260,9 +272,9 @@ export function DebugLog() {
         )}
       </div>
 
-      <div className="flex items-center gap-3 mb-3">
+      <div className="flex items-center gap-3 mb-3 flex-wrap">
         <div className="flex gap-1 p-1 bg-bg-surface rounded-lg">
-          {(['all', 'sent', 'recv', 'error', 'info'] as const).map((f) => (
+          {(['all', 'call', 'sent', 'recv', 'error', 'info'] as const).map((f) => (
             <button
               key={f}
               onClick={() => setFilter(f)}
@@ -272,9 +284,19 @@ export function DebugLog() {
             >
               {filterLabels[f]}
               {f === 'error' && errorCount > 0 ? ` (${errorCount})` : ''}
+              {f === 'call' && callCount > 0 ? ` (${callCount})` : ''}
             </button>
           ))}
         </div>
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={t('debug.searchPlaceholder')}
+          className="input-field text-xs py-1 px-2 w-44 font-mono"
+          dir="ltr"
+          aria-label={t('debug.search')}
+        />
         <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
           <input
             type="checkbox"
@@ -284,7 +306,7 @@ export function DebugLog() {
           />
           {t('debug.autoRefresh')}
         </label>
-        <span className="text-[10px] text-text-muted ms-auto">{t('debug.entries', { count: logs.length })}</span>
+        <span className="text-[10px] text-text-muted ms-auto">{t('debug.entries', { count: filtered.length })}</span>
       </div>
 
       <div className="flex-1 overflow-y-auto bg-bg rounded-xl border border-border p-2 font-mono text-[11px] leading-5 min-h-[200px]">
@@ -302,7 +324,9 @@ export function DebugLog() {
                 onClick={() => setSelectedLog(selectedLog === log ? null : log)}
                 className={`flex gap-2 px-2 py-0.5 rounded cursor-pointer hover-overlay transition-colors ${
                   selectedLog === log ? 'bg-accent/10' : ''
-                } ${log.direction === 'error' ? 'bg-error/5' : ''}`}
+                } ${log.direction === 'error' ? 'bg-error/5' : ''} ${
+                  log.message.includes('[call]') ? 'bg-warning/5' : ''
+                }`}
               >
                 <span className="text-text-muted flex-shrink-0">{formatTime(log.timestamp)}</span>
                 <span className={`${directionColor(log.direction)} flex-shrink-0 w-5 text-center font-bold`}>

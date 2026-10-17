@@ -181,6 +181,65 @@ export function getHeaderValue(header: string, param: string): string | undefine
   return match ? match[1] : undefined
 }
 
+/** One-line SIP summary so a number/Call-ID is greppable without opening raw. */
+export function summarizeSipMessage(msg: SipMessage): string {
+  const first = msg.isRequest
+    ? `${msg.method || '?'} ${msg.uri || ''}`
+    : `${msg.statusCode ?? '?'} ${msg.reasonPhrase || ''}`.trim()
+  const from = sipUserFromHeader(getHeader(msg, 'from') || '')
+  const to = sipUserFromHeader(getHeader(msg, 'to') || '')
+  const callId = getHeader(msg, 'call-id') || ''
+  const cseq = getHeader(msg, 'cseq') || ''
+  const reason = getHeader(msg, 'reason') || ''
+  const ua = getHeader(msg, 'user-agent') || ''
+  const se = getHeader(msg, 'session-expires') || ''
+  const contact = getHeader(msg, 'contact') || ''
+  const parts = [first]
+  if (from) parts.push(`from=${from}`)
+  if (to) parts.push(`to=${to}`)
+  if (callId) parts.push(`call-id=${callId}`)
+  if (cseq) parts.push(`cseq=${cseq}`)
+  if (reason) parts.push(`reason=${reason}`)
+  if (se) parts.push(`session-expires=${se}`)
+  if (contact) parts.push(`contact=${contact.replace(/\s+/g, ' ').slice(0, 120)}`)
+  if (ua) parts.push(`ua=${ua}`)
+  return parts.join(' ')
+}
+
+function sipUserFromHeader(header: string): string {
+  if (!header) return ''
+  const angled = header.match(/<(?:sip|sips):([^@>;]+)@/i)
+  if (angled?.[1]) return decodeURIComponent(angled[1])
+  const bare = header.match(/(?:sip|sips):([^@>;\s]+)@/i)
+  if (bare?.[1]) return decodeURIComponent(bare[1])
+  return ''
+}
+
+/** Decode Q.850 cause from SIP Reason header (Issabel BYE). */
+export function describeSipReason(reason: string): string {
+  const raw = reason.trim()
+  if (!raw) return ''
+  const cause = raw.match(/cause\s*=\s*(\d+)/i)?.[1]
+  const names: Record<string, string> = {
+    '16': 'Normal Call Clearing',
+    '17': 'User Busy',
+    '18': 'No User Responding',
+    '19': 'No Answer',
+    '21': 'Call Rejected',
+    '28': 'Invalid Number Format',
+    '31': 'Normal, Unspecified',
+    '34': 'No Circuit/Channel Available',
+    '38': 'Network Out of Order',
+    '41': 'Temporary Failure',
+    '44': 'Requested Circuit Not Available',
+    '47': 'Resource Unavailable',
+    '88': 'Incompatible Destination',
+    '102': 'Recovery on Timer Expiry',
+  }
+  const name = cause ? names[cause] : ''
+  return name ? `${raw} (${name})` : raw
+}
+
 // Create common request headers
 export function createRequestHeaders(
   from: string,

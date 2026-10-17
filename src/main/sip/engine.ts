@@ -18,7 +18,8 @@ import {
   rewriteViasForResponse,
 } from './helpers'
 import { resolveCallerNumber, sipUserFromUriHeader } from './callerId'
-import { getHeader, getHeaderAll, type SipMessage } from './message'
+import { describeSipReason, getHeader, getHeaderAll, type SipMessage } from './message'
+import { getSocketClientCount } from '../socketServer'
 import { extractIssabelUniqueId, listCustomSipHeaders } from './issabelId'
 import { AudioSession } from '../rtp/session'
 import { getSettings } from '../store'
@@ -121,6 +122,15 @@ export class SipEngine extends EventEmitter {
   private inboundOk = new Map<string, SipMessage>()
   private declinedInvites = new Map<string, SipMessage>()
   private okRetransmitTimers = new Map<string, ReturnType<typeof setInterval>>()
+
+  /** Invite/answer/ACK/BYE timestamps for diagnosing mid-call drops. */
+  private callMarks = new Map<string, {
+    inviteAt: number
+    ringAt?: number
+    answerAt?: number
+    ackAt?: number
+    byeAt?: number
+  }>()
 
   // RTP media sessions per call
   private mediaSessions = new Map<string, AudioSession>()
@@ -555,6 +565,7 @@ export class SipEngine extends EventEmitter {
     }
 
     this.activeCalls.set(callId, callInfo)
+    this.callMarks.set(callId, { inviteAt: callInfo.startTime })
     this.callSignalingAddr.set(callId, { host: signal.host, port: signal.port })
     this.callInviteCtx.set(callId, {
       requestUri,
@@ -564,6 +575,7 @@ export class SipEngine extends EventEmitter {
       sdp,
       authAttempted: false,
     })
+    this.logCall('OUTGOING', callId, { to: number, requestUri })
     this.emit('outgoing-call', callInfo)
     this.emitCallState(callId, 'outgoing')
 
@@ -629,6 +641,12 @@ export class SipEngine extends EventEmitter {
     this.localRtpPort = call.localRtpPort
     const sdp = buildSdp(this.localIp, call.localRtpPort, codecs)
     addLog('info', `Answering call ${callId} codec=${chosen} rtp=${this.localIp}:${call.localRtpPort}`)
+    this.logCall('ANSWER', callId, {
+      codec: chosen,
+      rtp: `${this.localIp}:${call.localRtpPort}↔${call.remoteRtpAddress}:${call.remoteRtpPort}`,
+      sessionExpires: sessionExpires ? `${sessionExpires.split(';')[0].trim()};refresher=uas` : 'none',
+      socketClients: getSocketClientCount(),
+    })
 
     const sendHost = sig?.host || a.sipServer
     const sendPort = sig?.port || 5060
@@ -664,6 +682,9 @@ export class SipEngine extends EventEmitter {
 
     call.state = 'active'
     call.answerTime = Date.now()
+    const marks = this.callMarks.get(callId) || { inviteAt: call.startTime || Date.now() }
+    marks.answerAt = call.answerTime
+    this.callMarks.set(callId, marks)
 
     // Save dialog for BYE (must match INVITE From/To tags + remote Contact)
     const inviteContact = getHeader(invite, 'contact') || ''
@@ -734,6 +755,12 @@ export class SipEngine extends EventEmitter {
     const inbound = this.inboundDialog.get(callId)
 
     addLog('info', `Hangup call ${callId} (state=${call.state})`)
+    this.logCall('HANGUP_LOCAL', callId, {
+      hungBy: 'softphone',
+      durationMs: call.answerTime ? Date.now() - call.answerTime : 0,
+      socketClients: getSocketClientCount(),
+      ...this.rtpLogFields(callId),
+    })
 
     // Prefer exact dialog headers from the established session
     let fromHdr: string
@@ -839,7 +866,13 @@ export class SipEngine extends EventEmitter {
     call.duration = wasAnswered
       ? Math.floor((call.endTime - call.answerTime) / 1000)
       : 0
+    this.logCall('END', callId, {
+      hungBy: 'softphone',
+      result: wasRejected ? 'rejected' : wasAnswered ? 'answered' : 'ended',
+      durationSec: call.duration,
+    })
     this.emitCallEnded(callId, wasRejected ? 'rejected' : undefined)
+    this.callMarks.delete(callId)
   }
 
   async holdCall(callId: string): Promise<void> {
@@ -933,6 +966,40 @@ export class SipEngine extends EventEmitter {
     const session = this.mediaSessions.get(callId)
     if (!session) return
     session.sendAudio(pcm)
+  }
+
+  private logCall(
+    event: string,
+    callId: string,
+    extra: Record<string, string | number | boolean | undefined | null> = {}
+  ): void {
+    const call = this.activeCalls.get(callId)
+    const bits = [`[call] ${event}`]
+    const number = extra.number ?? call?.remoteNumber
+    if (number) bits.push(`number=${number}`)
+    bits.push(`callId=${callId}`)
+    if (call) {
+      bits.push(`dir=${call.direction}`)
+      bits.push(`state=${call.state}`)
+      if (call.issabelId) bits.push(`issabel=${call.issabelId}`)
+    }
+    for (const [key, value] of Object.entries(extra)) {
+      if (key === 'number' || value === undefined || value === null || value === '') continue
+      bits.push(`${key}=${value}`)
+    }
+    addLog('info', bits.join(' '))
+  }
+
+  private rtpLogFields(callId: string): Record<string, string | number> {
+    const stats = this.mediaSessions.get(callId)?.getStats()
+    if (!stats) return { rtpRx: 0, rtpTx: 0, rtpMedia: 'not-started' }
+    return {
+      rtpRx: stats.packetsRx,
+      rtpTx: stats.packetsTx,
+      rtpBytesRx: stats.bytesRx,
+      rtpBytesTx: stats.bytesTx,
+      rtpLastRxAgoMs: stats.lastRxAt ? Date.now() - stats.lastRxAt : 'never',
+    }
   }
 
   private emitCallState(callId: string, state: CallInfo['state']) {
@@ -1114,6 +1181,14 @@ export class SipEngine extends EventEmitter {
     session.on('error', (err: Error) => {
       addLog('error', `RTP error on ${callId}: ${err.message}`)
     })
+    session.on('first-packet', () => {
+      const stats = session.getStats()
+      this.logCall('RTP_FIRST_PACKET', callId, {
+        from: `${call.remoteRtpAddress}:${call.remoteRtpPort}`,
+        answerAgoMs: call.answerTime ? Date.now() - call.answerTime : 'n/a',
+        rtpRx: stats.packetsRx,
+      })
+    })
 
     try {
       await session.start()
@@ -1169,6 +1244,15 @@ export class SipEngine extends EventEmitter {
     if (finalizeRecording) this.stopRecording(callId)
     const session = this.mediaSessions.get(callId)
     if (session) {
+      const stats = session.getStats()
+      this.logCall('RTP_STOP', callId, {
+        rtpRx: stats.packetsRx,
+        rtpTx: stats.packetsTx,
+        rtpBytesRx: stats.bytesRx,
+        rtpBytesTx: stats.bytesTx,
+        rtpLastRxAgoMs: stats.lastRxAt ? Date.now() - stats.lastRxAt : 'never',
+        media: stats.packetsRx === 0 ? 'no-audio-from-pbx' : 'ok',
+      })
       session.stop()
       this.mediaSessions.delete(callId)
       addLog('info', `RTP stopped for ${callId}`)
@@ -1365,7 +1449,17 @@ export class SipEngine extends EventEmitter {
     if (method === 'ACK') {
       const ackCallId = getHeader(msg, 'call-id')
       addLog('info', `ACK received for call ${ackCallId}`)
-      if (ackCallId) this.stopOkRetransmit(ackCallId)
+      if (ackCallId) {
+        this.stopOkRetransmit(ackCallId)
+        const marks = this.callMarks.get(ackCallId) || { inviteAt: Date.now() }
+        marks.ackAt = Date.now()
+        this.callMarks.set(ackCallId, marks)
+        this.logCall('ACK', ackCallId, {
+          from: `${rinfo.address}:${rinfo.port}`,
+          sinceAnswerMs: marks.answerAt ? marks.ackAt - marks.answerAt : 'n/a',
+          ...this.rtpLogFields(ackCallId),
+        })
+      }
       return
     }
 
@@ -1603,6 +1697,14 @@ export class SipEngine extends EventEmitter {
 
     this.activeCalls.set(callId, callInfo)
     this.inboundInvites.set(callId, msg)
+    this.callMarks.set(callId, { inviteAt: callInfo.startTime })
+    this.logCall('INCOMING', callId, {
+      from: `${rinfo.address}:${rinfo.port}`,
+      sdp: `${remoteRtpAddress}:${remoteRtpPort}`,
+      sessionExpires: getHeader(msg, 'session-expires') || 'none',
+      ua: getHeader(msg, 'user-agent') || '',
+      socketClients: getSocketClientCount(),
+    })
 
     if (getSettings().dndEnabled) {
       callInfo.state = 'ended'
@@ -1668,6 +1770,7 @@ export class SipEngine extends EventEmitter {
     await this.transport.send(ringingMsg, rinfo.address, rinfo.port)
 
     addLog('info', `Emitted incoming-call event for ${remoteName} (${remoteUser})`)
+    this.logCall('RINGING', callId, { socketClients: getSocketClientCount() })
     this.emit('incoming-call', callInfo)
     this.emitCallState(callId, 'incoming')
   }
@@ -1700,8 +1803,27 @@ export class SipEngine extends EventEmitter {
     }
 
     if (!callId) return
+    const now = Date.now()
+    const marks = this.callMarks.get(callId) || { inviteAt: now }
+    marks.byeAt = now
+    this.callMarks.set(callId, marks)
     const byeCall = this.activeCalls.get(callId)
     const byeReason = getHeader(msg, 'reason') || ''
+    const ua = getHeader(msg, 'user-agent') || ''
+    const sinceAck = marks.ackAt ? now - marks.ackAt : undefined
+    const sinceAnswer = marks.answerAt ? now - marks.answerAt : undefined
+    this.logCall('BYE_REMOTE', callId, {
+      hungBy: 'issabel',
+      from: `${rinfo.address}:${rinfo.port}`,
+      reason: describeSipReason(byeReason) || '(none)',
+      ua,
+      sinceAnswerMs: sinceAnswer ?? 'n/a',
+      sinceAckMs: sinceAck ?? 'n/a',
+      durationMs: sinceAnswer ?? 0,
+      glare: sinceAck !== undefined && sinceAck < 150 ? 'yes-BYE-right-after-ACK' : 'no',
+      socketClients: getSocketClientCount(),
+      ...this.rtpLogFields(callId),
+    })
     if (
       byeCall &&
       byeCall.state !== 'ended' &&
@@ -1748,7 +1870,14 @@ export class SipEngine extends EventEmitter {
       result = 'no-answer'
     }
 
+    this.logCall('END', callId, {
+      hungBy: reason?.startsWith('Remote') ? 'issabel' : 'local',
+      result,
+      durationSec: call.duration,
+      why: reason || '',
+    })
     this.emitCallEnded(callId, result)
+    this.callMarks.delete(callId)
   }
 
   private async handleCancel(msg: SipMessage, rinfo: { address: string; port: number }) {
@@ -1756,6 +1885,14 @@ export class SipEngine extends EventEmitter {
     addLog('info', `CANCEL received for call ${callId}`)
     const call = callId ? this.activeCalls.get(callId) : undefined
     const invite = callId ? this.inboundInvites.get(callId) : undefined
+
+    if (callId) {
+      this.logCall('CANCEL', callId, {
+        hungBy: 'issabel',
+        from: `${rinfo.address}:${rinfo.port}`,
+        alreadyAnswered: Boolean(call && (call.state === 'active' || call.state === 'holding')),
+      })
+    }
 
     if (call && call.state !== 'active' && call.state !== 'holding') {
       this.terminateCallLocally(callId!, 'Remote cancelled')

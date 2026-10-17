@@ -517,6 +517,10 @@ function clientCount(): number {
   )
 }
 
+export function getSocketClientCount(): number {
+  return clientCount()
+}
+
 function closeIo(server: SocketIoServer | null): Promise<void> {
   if (!server) return Promise.resolve()
   return new Promise((resolve) => {
@@ -721,7 +725,10 @@ function attachSocketHandlers(socketServer: SocketIoServer, authToken: string): 
     }
 
     socket.on('end_call', () => {
-      logSocket('recv', `end_call — ${label}`)
+      logSocket(
+        'recv',
+        `end_call — ${label} — form asked softphone to hang up ALL active SIP calls`
+      )
       void endCallHandler?.().catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err)
         logSocket('error', `end_call failed — ${label}: ${message}`)

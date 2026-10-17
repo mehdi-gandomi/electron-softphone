@@ -418,6 +418,25 @@ export function initIpc(win: BrowserWindow) {
     return true
   })
 
+  ipcMain.handle('debug:open-mic-privacy', async () => {
+    try {
+      if (process.platform === 'win32') {
+        await shell.openExternal('ms-settings:privacy-microphone')
+        return { success: true }
+      }
+      if (process.platform === 'darwin') {
+        await shell.openExternal(
+          'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'
+        )
+        return { success: true }
+      }
+      return { success: false, error: 'unsupported' }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return { success: false, error: message }
+    }
+  })
+
   ipcMain.handle('socket:status', () => {
     return getSocketServerStatus()
   })
@@ -970,7 +989,12 @@ function hangupMockCall(callId: string): boolean {
 }
 
 async function hangupAllCalls(): Promise<void> {
-  const callIds = sipEngine?.getActiveCalls().map((call) => call.id) ?? []
+  const active = sipEngine?.getActiveCalls() ?? []
+  const callIds = active.map((call) => call.id)
+  addLog(
+    'info',
+    `[call] HANGUP_ALL source=form-end_call count=${callIds.length} numbers=${active.map((c) => c.remoteNumber).join(',') || '(none)'} callIds=${callIds.join(',') || '(none)'}`
+  )
 
   for (const callId of callIds) {
     try {

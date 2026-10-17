@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, session } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, session, systemPreferences } from 'electron'
 import path from 'path'
 import { initIpc, stopSipEngine } from './ipc'
 import { createTray, destroyTray, isAppQuitting, getResourcePath } from './tray'
@@ -6,6 +6,7 @@ import { getSettings, initSettingsStore } from './store'
 import { ensureDefaultRingtones, migratePlainSipLogs } from './ringtone'
 import { syncOperatorAppVersion } from './operatorMetrics'
 import { stopSocketServer } from './socketServer'
+import { addLog } from './sip/transport'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -67,14 +68,30 @@ function createWindow() {
     show: false,
   })
 
-  // Allow microphone for softphone audio + notifications for incoming-call alerts
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-    if (permission === 'media' || permission === 'mediaKeySystem' || permission === 'notifications') {
-      callback(true)
-      return
-    }
-    callback(false)
+  // Chromium also asks setPermissionCheckHandler; without it getUserMedia
+  // fails with NotAllowedError even when Windows microphone access is on.
+  const allowMediaPermission = (permission: string, mediaType?: string) => {
+    if (permission === 'notifications' || permission === 'mediaKeySystem') return true
+    if (permission !== 'media') return false
+    return mediaType !== 'video'
+  }
+
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    const mediaTypes = details?.mediaTypes || []
+    const mediaType = mediaTypes.includes('video') ? 'video' : mediaTypes.includes('audio') ? 'audio' : undefined
+    callback(allowMediaPermission(permission, mediaType))
   })
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, _origin, details) => {
+    return allowMediaPermission(permission, details?.mediaType)
+  })
+  try {
+    addLog('info', `OS microphone access status: ${systemPreferences.getMediaAccessStatus('microphone')}`)
+  } catch (err) {
+    addLog(
+      'info',
+      `OS microphone access status unavailable: ${err instanceof Error ? err.message : String(err)}`
+    )
+  }
 
   // Dev or production
   if (process.env.ELECTRON_RENDERER_URL) {

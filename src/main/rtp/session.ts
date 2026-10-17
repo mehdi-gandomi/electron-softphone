@@ -14,6 +14,17 @@ export interface AudioSessionConfig {
   ssrc: number
 }
 
+export interface RtpStats {
+  packetsRx: number
+  packetsTx: number
+  bytesRx: number
+  bytesTx: number
+  firstRxAt: number
+  lastRxAt: number
+  firstTxAt: number
+  lastTxAt: number
+}
+
 export class AudioSession extends EventEmitter {
   private socket: dgram.Socket | null = null
   private config: AudioSessionConfig
@@ -22,6 +33,15 @@ export class AudioSession extends EventEmitter {
   private seqNum = 0
   private timestamp = 0
   private clockRate: number
+  private packetsRx = 0
+  private packetsTx = 0
+  private bytesRx = 0
+  private bytesTx = 0
+  private firstRxAt = 0
+  private lastRxAt = 0
+  private firstTxAt = 0
+  private lastTxAt = 0
+  private firstRxEmitted = false
 
   constructor(config: AudioSessionConfig) {
     super()
@@ -107,6 +127,11 @@ export class AudioSession extends EventEmitter {
       )
 
       this.socket.send(pkt, 0, pkt.length, this.config.remotePort, this.config.remoteAddress)
+      this.packetsTx += 1
+      this.bytesTx += pkt.length
+      const now = Date.now()
+      if (!this.firstTxAt) this.firstTxAt = now
+      this.lastTxAt = now
       this.seqNum = (this.seqNum + 1) & 0xffff
       // >>> 0 keeps unsigned 32-bit (JS & is signed and crashes writeUInt32BE)
       this.timestamp = (this.timestamp + (this.clockRate === 8000 ? 160 : 960)) >>> 0
@@ -115,9 +140,32 @@ export class AudioSession extends EventEmitter {
     }
   }
 
+  getStats(): RtpStats {
+    return {
+      packetsRx: this.packetsRx,
+      packetsTx: this.packetsTx,
+      bytesRx: this.bytesRx,
+      bytesTx: this.bytesTx,
+      firstRxAt: this.firstRxAt,
+      lastRxAt: this.lastRxAt,
+      firstTxAt: this.firstTxAt,
+      lastTxAt: this.lastTxAt,
+    }
+  }
+
   private handleIncomingPacket(data: Buffer) {
     const pkt = parseRtpPacket(data)
     if (!pkt) return
+
+    this.packetsRx += 1
+    this.bytesRx += data.length
+    const now = Date.now()
+    if (!this.firstRxAt) this.firstRxAt = now
+    this.lastRxAt = now
+    if (!this.firstRxEmitted) {
+      this.firstRxEmitted = true
+      this.emit('first-packet')
+    }
 
     let decoded: Buffer
     switch (pkt.header.payloadType) {

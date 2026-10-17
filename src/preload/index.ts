@@ -133,6 +133,7 @@ export interface ElectronAPI {
       issabelId?: string
     }) => Promise<{ success: boolean; callId?: string; error?: string }>
     logError: (message: string, raw?: string) => Promise<boolean>
+    openMicPrivacySettings: () => Promise<{ success: boolean; error?: string }>
   }
 
   ringtone: {
@@ -318,6 +319,7 @@ const api: ElectronAPI = {
     emulateIncomingCall: (payload) =>
       ipcRenderer.invoke('debug:emulate-incoming-call', payload),
     logError: (message, raw) => ipcRenderer.invoke('debug:log-error', message, raw),
+    openMicPrivacySettings: () => ipcRenderer.invoke('debug:open-mic-privacy'),
   },
 
   ringtone: {

@@ -1,13 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Mic, Volume2 } from 'lucide-react'
 import { useI18n } from '../../lib/i18n'
+import { logAppError } from '../../lib/appLog'
 import {
   deviceLabel,
-  ensureAudioPermission,
   listAudioDevices,
   normalizeDeviceId,
   playOutputTest,
+  probeAudioAccess,
   startMicMeter,
+  type AudioAccessError,
 } from '../../lib/audioDevices'
 
 type DeviceFocus = 'input' | 'output'
@@ -34,8 +36,10 @@ export function AudioDevicePanel({
   const { t } = useI18n()
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([])
   const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([])
-  const [permissionError, setPermissionError] = useState(false)
+  const [accessError, setAccessError] = useState<AudioAccessError | null>(null)
+  const [accessDetail, setAccessDetail] = useState('')
   const [loaded, setLoaded] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
   const [testing, setTesting] = useState(false)
   const [testError, setTestError] = useState('')
   const [micLevel, setMicLevel] = useState(0)
@@ -47,16 +51,24 @@ export function AudioDevicePanel({
     let cancelled = false
 
     const load = async () => {
-      const granted = await ensureAudioPermission()
+      const access = await probeAudioAccess()
       if (cancelled) return
-      setPermissionError(!granted)
+      setAccessError(access.ok ? null : access.error || 'unknown')
+      setAccessDetail(access.detail || '')
+      if (!access.ok) {
+        logAppError('Microphone access failed', {
+          error: access.error,
+          detail: access.detail,
+        })
+      }
       try {
         const list = await listAudioDevices()
         if (cancelled) return
         setInputs(list.inputs)
         setOutputs(list.outputs)
         setLoaded(true)
-      } catch {
+      } catch (err) {
+        logAppError('Audio device list failed', err)
         if (!cancelled) {
           setInputs([])
           setOutputs([])
@@ -74,7 +86,7 @@ export function AudioDevicePanel({
       cancelled = true
       navigator.mediaDevices?.removeEventListener?.('devicechange', onChange)
     }
-  }, [])
+  }, [reloadKey])
 
   useEffect(() => {
     const stop = startMicMeter(selectedInput, (level) => setMicLevel(level))
@@ -101,10 +113,33 @@ export function AudioDevicePanel({
 
   return (
     <div className={popover ? 'space-y-3' : 'space-y-4'}>
-      {permissionError && (
-        <p className="text-[11px] text-warning leading-relaxed">
-          {t('settings.audio.permissionNeeded')}
-        </p>
+      {accessError && (
+        <div className="rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-2 space-y-1.5">
+          <p className="text-[11px] text-warning leading-relaxed">
+            {accessError === 'denied' && t('settings.audio.permissionNeeded')}
+            {accessError === 'not-found' && t('settings.audio.noMicrophone')}
+            {accessError === 'busy' && t('settings.audio.micBusy')}
+            {accessError === 'unknown' && t('settings.audio.micUnknownError', { error: accessDetail || '—' })}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setReloadKey((n) => n + 1)}
+              className="btn-ghost text-[11px] py-1 px-2"
+            >
+              {t('settings.audio.retryDevices')}
+            </button>
+            {accessError === 'denied' && (
+              <button
+                type="button"
+                onClick={() => void window.api.debug.openMicPrivacySettings()}
+                className="btn-ghost text-[11px] py-1 px-2"
+              >
+                {t('settings.audio.openWindowsMic')}
+              </button>
+            )}
+          </div>
+        </div>
       )}
 
       <DeviceGroup

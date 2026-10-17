@@ -25,13 +25,44 @@ function isHardwareDevice(device: MediaDeviceInfo): boolean {
   return Boolean(device.deviceId) && device.deviceId !== 'default' && device.deviceId !== 'communications'
 }
 
+export type AudioAccessError = 'denied' | 'not-found' | 'busy' | 'unknown'
+
+export type AudioAccessResult = {
+  ok: boolean
+  error?: AudioAccessError
+  detail?: string
+}
+
+function classifyAudioError(err: unknown): AudioAccessResult {
+  const name = err instanceof DOMException ? err.name : ''
+  const message = err instanceof Error ? err.message : String(err)
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+    return { ok: false, error: 'denied', detail: message }
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return { ok: false, error: 'not-found', detail: message }
+  }
+  if (name === 'NotReadableError' || name === 'AbortError' || name === 'TrackStartError') {
+    return { ok: false, error: 'busy', detail: message }
+  }
+  return { ok: false, error: 'unknown', detail: message || name || 'getUserMedia failed' }
+}
+
 export async function ensureAudioPermission(): Promise<boolean> {
+  const result = await probeAudioAccess()
+  return result.ok
+}
+
+export async function probeAudioAccess(): Promise<AudioAccessResult> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    return { ok: false, error: 'unknown', detail: 'mediaDevices unavailable' }
+  }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
     stream.getTracks().forEach((track) => track.stop())
-    return true
-  } catch {
-    return false
+    return { ok: true }
+  } catch (err) {
+    return classifyAudioError(err)
   }
 }
 
