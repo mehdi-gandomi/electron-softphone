@@ -1,3 +1,4 @@
+import { net } from 'electron'
 import { normalizeNationalCode } from '../shared/nationalCode'
 import { addLog } from './sip/transport'
 
@@ -62,7 +63,9 @@ async function remoteJsonRequest(
   }
 
   try {
-    const response = await fetch(url.toString(), {
+    // Electron's net.fetch uses the Chromium network stack, so it honours the
+    // manual proxy applied via session.setProxy (Node's global fetch would not).
+    const response = await net.fetch(url.toString(), {
       method,
       cache: options?.cache,
       headers: {

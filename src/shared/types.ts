@@ -159,6 +159,8 @@ export interface AppSettings {
   apiIntegration: ApiIntegration
   screenPop: ScreenPopSettings
   socketServer: SocketServerSettings
+  /** Outbound HTTP proxy for the remote API (emdad.rcs.ir). */
+  proxy: ProxySettings
   /**
    * When false, apiIntegration / screenPop / socketServer are re-applied from config/build.json on load.
    * Set true after a developer unlocks and saves those sections.
@@ -282,6 +284,22 @@ export interface SocketServerSettings {
   port: number
   /** Optional; empty = no auth. Clients send via handshake.auth.token */
   authToken: string
+}
+
+export type ProxyScheme = 'http' | 'https' | 'socks4' | 'socks5'
+
+/** Manual HTTP/SOCKS proxy for the app's remote API traffic. */
+export interface ProxySettings {
+  enabled: boolean
+  scheme: ProxyScheme
+  /** Proxy host or IP, e.g. 127.0.0.1 */
+  host: string
+  /** Proxy port, e.g. 12334 */
+  port: number
+  /** Addresses that skip the proxy (semicolon or comma separated). */
+  bypass: string
+  /** Skip the proxy for local / intranet (loopback) addresses. */
+  bypassLocal: boolean
 }
 
 export type ScreenPopParamSource =

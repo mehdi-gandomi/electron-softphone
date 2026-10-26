@@ -230,6 +230,13 @@ export function IncomingCall() {
           <p className="text-xs text-text-muted mt-2">
             {t('incoming.identified', { ext: incomingCall.localNumber || '—' })}
           </p>
+          {/* TEMP: show Issabel X-UniqueID on the incoming popup for verification.
+              Remove this block (and its comment) once done. */}
+          {incomingCall.issabelId && (
+            <p className="text-xs text-accent mt-2 font-mono" dir="ltr">
+              Issabel ID: {incomingCall.issabelId}
+            </p>
+          )}
         </div>
 
         <div className="flex items-center justify-center gap-8 mt-8 mb-2">

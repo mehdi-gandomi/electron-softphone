@@ -56,6 +56,7 @@ declare global {
         getCall: (callId: string) => Promise<CallInfo | null>
         getLog: () => Promise<Array<{ timestamp: number; direction: string; message: string; raw?: string }>>
         clearLog: () => Promise<boolean>
+        setRealtimeLog: (enabled: boolean) => Promise<{ success: boolean; enabled: boolean; error?: string }>
         reconnect: () => Promise<{ success: boolean; error?: string }>
         sendAudio: (callId: string, pcm: ArrayBuffer) => void
         onAudio: (callback: (data: { callId: string; pcm: Uint8Array }) => void) => void

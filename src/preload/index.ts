@@ -47,6 +47,7 @@ export interface ElectronAPI {
     getCall: (callId: string) => Promise<unknown>
     getLog: () => Promise<Array<{ timestamp: number; direction: string; message: string; raw?: string }>>
     clearLog: () => Promise<boolean>
+    setRealtimeLog: (enabled: boolean) => Promise<{ success: boolean; enabled: boolean; error?: string }>
     reconnect: () => Promise<{ success: boolean; error?: string }>
     sendAudio: (callId: string, pcm: ArrayBuffer) => void
     onAudio: (callback: (data: { callId: string; pcm: Uint8Array }) => void) => void
@@ -226,6 +227,17 @@ export interface ElectronAPI {
   }
 }
 
+/**
+ * Tracks the wrapper registered with ipcRenderer for each callback passed to
+ * `api.on`, so `api.off` can remove exactly that wrapper — ipcRenderer's
+ * removeListener only matches the function actually passed to `on`, not the
+ * original callback (a wrapper is what's really registered).
+ */
+const ipcListeners = new Map<
+  string,
+  Map<(...args: unknown[]) => void, (event: Electron.IpcRendererEvent, ...args: unknown[]) => void>
+>()
+
 const api: ElectronAPI = {
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),
@@ -269,6 +281,7 @@ const api: ElectronAPI = {
     getCall: (callId) => ipcRenderer.invoke('sip:get-call', callId),
     getLog: () => ipcRenderer.invoke('sip:get-log'),
     clearLog: () => ipcRenderer.invoke('sip:clear-log'),
+    setRealtimeLog: (enabled) => ipcRenderer.invoke('sip:set-realtime-log', enabled),
     reconnect: () => ipcRenderer.invoke('sip:reconnect'),
     sendAudio: (callId, pcm) => {
       ipcRenderer.send('sip:audio-in', callId, pcm)
@@ -382,11 +395,20 @@ const api: ElectronAPI = {
   },
 
   on: (channel, callback) => {
-    ipcRenderer.on(channel, (_event, ...args) => callback(...args))
+    const wrapper = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...args)
+    if (!ipcListeners.has(channel)) ipcListeners.set(channel, new Map())
+    ipcListeners.get(channel)!.set(callback, wrapper)
+    ipcRenderer.on(channel, wrapper)
   },
 
   off: (channel, callback) => {
-    ipcRenderer.removeListener(channel, callback as (...args: unknown[]) => void)
+    const byChannel = ipcListeners.get(channel)
+    if (!byChannel) return
+    const wrapper = byChannel.get(callback)
+    if (wrapper) {
+      ipcRenderer.removeListener(channel, wrapper)
+      byChannel.delete(callback)
+    }
   },
 }
 

@@ -16,12 +16,21 @@ export const sipLogBuffer: Array<{
   raw?: string
 }> = []
 
+/**
+ * Emits every freshly-added log entry so the Debug tab can stream logs in
+ * real time (push) instead of polling `sip:get-log` on an interval.
+ * See `sip:set-realtime-log` in ipc.ts for who actually gets notified.
+ */
+export const sipLogEvents = new EventEmitter()
+sipLogEvents.setMaxListeners(10)
+
 const MAX_LOG = 2000
 
 export function addLog(direction: 'sent' | 'recv' | 'error' | 'info', message: string, raw?: string) {
   const entry = { timestamp: Date.now(), direction, message, raw }
   sipLogBuffer.push(entry)
   if (sipLogBuffer.length > MAX_LOG) sipLogBuffer.shift()
+  sipLogEvents.emit('entry', entry)
   const tag = direction === 'sent' ? '>>>' : direction === 'recv' ? '<<<' : direction === 'error' ? '!!!' : '---'
   const time = new Date(entry.timestamp).toISOString()
   const line = `[${time}] ${tag} ${message}${raw ? `\n${raw}\n` : ''}`
@@ -68,7 +77,15 @@ export class SipTransport extends EventEmitter {
           )
           this.emit('message', msg, rinfo)
         } catch (err) {
-          addLog('error', `Parse error from ${rinfo.address}:${rinfo.port}: ${err}`)
+          // Log the raw payload too - anything arriving from the Issabel/Asterisk
+          // side (malformed SIP, keepalive junk, MTU-truncated packets, etc.)
+          // should never be dropped silently just because it failed to parse.
+          const rawText = data.toString('utf8')
+          addLog(
+            'error',
+            `Parse error from ${rinfo.address}:${rinfo.port}: ${err}`,
+            rawText || `<${data.length} non-UTF8 bytes: ${data.toString('hex').slice(0, 200)}...>`
+          )
           this.emit('error', err)
         }
       })

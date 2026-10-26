@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useSipStore } from '../../stores/sipStore'
 import { useI18n } from '../../lib/i18n'
 
@@ -35,6 +35,9 @@ function logsToText(logs: LogEntry[]) {
   ).join('\n\n')
 }
 
+/** Keep the client-side list bounded to match the main process buffer cap. */
+const MAX_CLIENT_LOG = 2000
+
 export function DebugLog() {
   const { t } = useI18n()
   const [logs, setLogs] = useState<LogEntry[]>([])
@@ -51,6 +54,9 @@ export function DebugLog() {
   const [emulateIssabelId, setEmulateIssabelId] = useState('')
   const [emulateMsg, setEmulateMsg] = useState('')
   const [emulating, setEmulating] = useState(false)
+  const [realtime, setRealtime] = useState(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const stickToBottomRef = useRef(true)
   const sipStatus = useSipStore((s) => s.status)
   const sipError = useSipStore((s) => s.errorMessage)
 
@@ -64,10 +70,39 @@ export function DebugLog() {
   useEffect(() => {
     fetchLogs()
     window.api.debug.getLogFilePath().then((p) => setLogFilePath(p || '')).catch(() => {})
-    if (!autoRefresh) return
+  }, [])
+
+  // Polling only makes sense when real-time push isn't on — the two modes
+  // would otherwise fight over the same list.
+  useEffect(() => {
+    if (realtime || !autoRefresh) return
     const interval = setInterval(fetchLogs, 1000)
     return () => clearInterval(interval)
-  }, [autoRefresh])
+  }, [realtime, autoRefresh])
+
+  const handleLogEntry = useCallback((...args: unknown[]) => {
+    const entry = args[0] as LogEntry
+    if (!entry || typeof entry.timestamp !== 'number') return
+    setLogs((prev) => {
+      const next = prev.concat(entry)
+      return next.length > MAX_CLIENT_LOG ? next.slice(next.length - MAX_CLIENT_LOG) : next
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!realtime) return
+    window.api.on('sip:log-entry', handleLogEntry)
+    void window.api.sip
+      .setRealtimeLog(true)
+      .then((res) => {
+        if (!res.success) setRealtime(false)
+      })
+      .catch(() => setRealtime(false))
+    return () => {
+      window.api.off('sip:log-entry', handleLogEntry)
+      void window.api.sip.setRealtimeLog(false)
+    }
+  }, [realtime, handleLogEntry])
 
   const needle = search.trim().toLowerCase()
   const filtered = logs.filter((l) => {
@@ -81,6 +116,14 @@ export function DebugLog() {
   })
   const errorCount = logs.filter((l) => l.direction === 'error').length
   const callCount = logs.filter((l) => l.message.includes('[call]')).length
+
+  // Live tail: jump to the newest entry as it streams in, unless the operator
+  // has manually scrolled up to read older lines.
+  useEffect(() => {
+    if (!realtime || !stickToBottomRef.current) return
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [filtered, realtime])
 
   const directionColor = (dir: string) => {
     switch (dir) {
@@ -300,16 +343,44 @@ export function DebugLog() {
         <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
           <input
             type="checkbox"
-            checked={autoRefresh}
+            checked={realtime}
+            onChange={(e) => setRealtime(e.target.checked)}
+            className="accent-accent"
+          />
+          {t('debug.realtime')}
+        </label>
+        <label
+          className={`flex items-center gap-2 text-xs cursor-pointer ${
+            realtime ? 'text-text-muted opacity-50 pointer-events-none' : 'text-text-secondary'
+          }`}
+          title={realtime ? t('debug.realtimeHint') : undefined}
+        >
+          <input
+            type="checkbox"
+            checked={autoRefresh && !realtime}
+            disabled={realtime}
             onChange={(e) => setAutoRefresh(e.target.checked)}
             className="accent-accent"
           />
           {t('debug.autoRefresh')}
         </label>
+        {realtime && (
+          <span className="flex items-center gap-1.5 text-[10px] font-bold text-success">
+            <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
+            {t('debug.live')}
+          </span>
+        )}
         <span className="text-[10px] text-text-muted ms-auto">{t('debug.entries', { count: filtered.length })}</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto bg-bg rounded-xl border border-border p-2 font-mono text-[11px] leading-5 min-h-[200px]">
+      <div
+        ref={scrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+        }}
+        className="flex-1 overflow-y-auto bg-bg rounded-xl border border-border p-2 font-mono text-[11px] leading-5 min-h-[200px]"
+      >
         {filtered.length === 0 ? (
           <div className="text-text-muted text-center py-8">
             {logs.length === 0

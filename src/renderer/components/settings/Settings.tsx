@@ -6,6 +6,7 @@ import { useI18n, type Locale } from '../../lib/i18n'
 import { applyOutputSink } from '../../lib/audioDevices'
 import { DebugLog } from '../debug/DebugLog'
 import { AudioDevicePanel } from './AudioDevicePanel'
+import { ProxySettingsForm } from './ProxySettingsForm'
 import { hasNewerRelease, useUpdater } from '../../lib/useUpdater'
 
 type SettingsTab = 'account' | 'audio' | 'advanced' | 'api' | 'update' | 'debug'
@@ -1018,6 +1019,13 @@ function AdvancedTab({
             <input type="text" value={settings.callForwardNumber} onChange={(e) => onUpdate('callForwardNumber', e.target.value)} className="input-field text-sm font-mono" placeholder={t('settings.advanced.forwardPlaceholder')} />
           </div>
         )}
+      </Section>
+
+      <Section title={t('settings.advanced.proxy')}>
+        <ProxySettingsForm
+          initial={settings.proxy}
+          onSave={async (value) => { await onUpdate('proxy', value) }}
+        />
       </Section>
 
       <Section title={t('settings.advanced.socketTls')}>

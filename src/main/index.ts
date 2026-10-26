@@ -6,6 +6,7 @@ import { getSettings, initSettingsStore } from './store'
 import { ensureDefaultRingtones, migratePlainSipLogs } from './ringtone'
 import { syncOperatorAppVersion } from './operatorMetrics'
 import { stopSocketServer } from './socketServer'
+import { applyProxySettings } from './proxy'
 import { addLog } from './sip/transport'
 
 let mainWindow: BrowserWindow | null = null
@@ -161,6 +162,7 @@ app.whenReady().then(() => {
   })
 
   initSettingsStore()
+  void applyProxySettings(getSettings().proxy)
   migratePlainSipLogs()
   void syncOperatorAppVersion()
 

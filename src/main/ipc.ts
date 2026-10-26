@@ -1,6 +1,7 @@
 import { ipcMain, BrowserWindow, shell } from 'electron'
 import { SipEngine } from './sip/engine'
-import { sipLogBuffer, addLog } from './sip/transport'
+import { applyProxySettings } from './proxy'
+import { sipLogBuffer, sipLogEvents, addLog } from './sip/transport'
 import {
   getSettings,
   getSettingsForRenderer,
@@ -80,6 +81,15 @@ let sipEngine: SipEngine | null = null
 let mainWindow: BrowserWindow | null = null
 let developerSessionUnlocked = false
 
+/**
+ * Real-time SIP log streaming (Settings → Debug → "Real-time log").
+ * When true, every `addLog()` call in the SIP transport is pushed straight to
+ * the renderer over `sip:log-entry`, instead of the renderer polling
+ * `sip:get-log` on a timer. Only ever enabled while developer-unlocked.
+ */
+let realtimeLogEnabled = false
+let realtimeLogForwarderInstalled = false
+
 /** Fake calls created from Debug → Emulate (no real SIP dialog). */
 const mockCalls = new Map<string, CallInfo>()
 
@@ -93,7 +103,16 @@ function denyUnlessDeveloper(): { success: false; error: string } | null {
 export function initIpc(win: BrowserWindow) {
   mainWindow = win
   initUpdater(win)
-  setSocketEndCallHandler(hangupAllCalls)
+  setSocketEndCallHandler(endCallsForPayload)
+
+  if (!realtimeLogForwarderInstalled) {
+    realtimeLogForwarderInstalled = true
+    sipLogEvents.on('entry', (entry) => {
+      if (!realtimeLogEnabled) return
+      if (!mainWindow || mainWindow.isDestroyed()) return
+      mainWindow.webContents.send('sip:log-entry', entry)
+    })
+  }
 
   ipcMain.handle('updater:status', () => getUpdaterStatus())
   ipcMain.handle('updater:check', () => checkForAppUpdate())
@@ -109,6 +128,9 @@ export function initIpc(win: BrowserWindow) {
       return false
     }
     setSetting(key as never, value as never)
+    if (key === 'proxy') {
+      await applyProxySettings(value as never)
+    }
     if (INTEGRATION_KEYS.has(key) && developerSessionUnlocked) {
       markDeveloperOverrides()
     }
@@ -135,6 +157,7 @@ export function initIpc(win: BrowserWindow) {
 
   ipcMain.handle('settings:lockDeveloper', () => {
     developerSessionUnlocked = false
+    realtimeLogEnabled = false
     return true
   })
 
@@ -386,6 +409,14 @@ export function initIpc(win: BrowserWindow) {
     if (!developerSessionUnlocked) return false
     sipLogBuffer.length = 0
     return true
+  })
+
+  ipcMain.handle('sip:set-realtime-log', (_e, enabled: boolean) => {
+    if (!developerSessionUnlocked) {
+      return { success: false, enabled: false, error: 'developer-unlock-required' }
+    }
+    realtimeLogEnabled = !!enabled
+    return { success: true, enabled: realtimeLogEnabled }
   })
 
   ipcMain.handle('clipboard:writeText', (_e, text: string) => {
@@ -1006,6 +1037,39 @@ async function hangupAllCalls(): Promise<void> {
 
   for (const callId of [...mockCalls.keys()]) {
     hangupMockCall(callId)
+  }
+}
+
+const digitsOf = (v: unknown) => String(v ?? '').replace(/\D+/g, '')
+
+async function endCallsForPayload(payload?: {
+  call_id?: string; sip_call_id?: string; issabel_id?: string; phone?: string
+}): Promise<void> {
+  const callId = String(payload?.call_id || '').trim()
+  const sipCallId = String(payload?.sip_call_id || '').trim()
+  const issabelId = String(payload?.issabel_id || '').trim()
+  const phone = digitsOf(payload?.phone)
+  const hasIdentity = Boolean(callId || sipCallId || issabelId || phone)
+
+  const matches = (c: CallInfo): boolean => {
+    if (!hasIdentity) return true                       // legacy: no id → end all
+    if (callId && (c.id === callId || c.callId === callId)) return true
+    if (sipCallId && (c.callId === sipCallId || c.id === sipCallId)) return true
+    if (issabelId && c.issabelId === issabelId) return true
+    if (phone && digitsOf(c.remoteNumber) === phone) return true
+    return false
+  }
+
+  const targets = (sipEngine?.getActiveCalls() ?? []).filter(matches)
+  addLog('info',
+    `[call] END_SELECTIVE source=form-end_call count=${targets.length} numbers=${targets.map((c) => c.remoteNumber).join(',') || '(none)'} id=${callId || sipCallId || issabelId || phone || '(all)'}`)
+
+  for (const call of targets) {
+    try { await sipEngine?.hangupCall(call.id) } catch { /* keep hanging up the rest */ }
+  }
+
+  if (!hasIdentity) {
+    for (const mockId of [...mockCalls.keys()]) hangupMockCall(mockId)
   }
 }
 

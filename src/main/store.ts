@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import type { AppSettings, SipAccount } from '../shared/types'
+import type { AppSettings, ProxyScheme, ProxySettings, SipAccount } from '../shared/types'
 import { getBuildIntegrationDefaults } from '../shared/buildConfig'
 import { decryptUtf8, encryptUtf8 } from './secretBox'
 
@@ -9,6 +9,17 @@ const PLAIN_FILE = 'voxphone-settings.json'
 const ENC_FILE = 'voxphone-settings.enc'
 
 const buildDefaults = getBuildIntegrationDefaults()
+
+const PROXY_SCHEMES: ProxyScheme[] = ['http', 'https', 'socks4', 'socks5']
+
+const defaultProxy: ProxySettings = {
+  enabled: false,
+  scheme: 'http',
+  host: '',
+  port: 0,
+  bypass: '',
+  bypassLocal: true,
+}
 
 const defaults: AppSettings = {
   accounts: [],
@@ -40,6 +51,7 @@ const defaults: AppSettings = {
   apiIntegration: buildDefaults.apiIntegration,
   screenPop: buildDefaults.screenPop,
   socketServer: buildDefaults.socketServer,
+  proxy: { ...defaultProxy },
   developerOverrides: false,
   shiftCheckIntervalMinutes: 10,
   userAccess: {
@@ -154,6 +166,20 @@ function deletePlaintextSettings(): void {
   }
 }
 
+function normalizeProxy(proxy: ProxySettings | undefined): ProxySettings {
+  if (!proxy || typeof proxy !== 'object') return { ...defaultProxy }
+  const scheme = PROXY_SCHEMES.includes(proxy.scheme) ? proxy.scheme : defaultProxy.scheme
+  const port = Number(proxy.port)
+  return {
+    enabled: Boolean(proxy.enabled),
+    scheme,
+    host: String(proxy.host || '').trim(),
+    port: Number.isFinite(port) && port > 0 ? Math.min(65535, Math.floor(port)) : 0,
+    bypass: String(proxy.bypass || ''),
+    bypassLocal: proxy.bypassLocal !== false,
+  }
+}
+
 function applyBuildIntegrationsTo(settings: AppSettings): void {
   const fromBuild = getBuildIntegrationDefaults()
   settings.apiIntegration = fromBuild.apiIntegration
@@ -165,6 +191,7 @@ function normalizeInPlace(settings: AppSettings): void {
   if (!settings.locale) settings.locale = 'fa'
   if (!settings.screenPop) settings.screenPop = getBuildIntegrationDefaults().screenPop
   if (!settings.socketServer) settings.socketServer = getBuildIntegrationDefaults().socketServer
+  settings.proxy = normalizeProxy(settings.proxy)
   if (typeof settings.developerOverrides !== 'boolean') settings.developerOverrides = false
   {
     const mins = Number(settings.shiftCheckIntervalMinutes)

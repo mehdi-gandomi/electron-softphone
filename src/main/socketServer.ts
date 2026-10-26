@@ -23,9 +23,15 @@ let listeningKey = ''
 let lastExternalCheck: { ok: boolean; at: number; detail: string } | null = null
 let activeHttpPort = 3920
 let activeHttpsPort = 3921
-let endCallHandler: (() => Promise<void>) | null = null
-
-export function setSocketEndCallHandler(handler: () => Promise<void>): void {
+export type EndCallPayload = {
+  call_id?: string
+  sip_call_id?: string
+  issabel_id?: string
+  phone?: string
+  reason?: string
+}
+let endCallHandler: ((payload?: EndCallPayload) => Promise<void>) | null = null
+export function setSocketEndCallHandler(handler: (payload?: EndCallPayload) => Promise<void>): void {
   endCallHandler = handler
 }
 
@@ -724,12 +730,9 @@ function attachSocketHandlers(socketServer: SocketIoServer, authToken: string): 
       socket.emit('operator_info', operatorPayload)
     }
 
-    socket.on('end_call', () => {
-      logSocket(
-        'recv',
-        `end_call — ${label} — form asked softphone to hang up ALL active SIP calls`
-      )
-      void endCallHandler?.().catch((err: unknown) => {
+    socket.on('end_call', (payload?: EndCallPayload) => {
+      logSocket('recv', `end_call — ${label} — form asked to end call(s): ${JSON.stringify(payload || {})}`)
+      void endCallHandler?.(payload).catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err)
         logSocket('error', `end_call failed — ${label}: ${message}`)
       })

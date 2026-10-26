@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useI18n } from '../../lib/i18n'
+import { ProxySettingsForm } from '../settings/ProxySettingsForm'
+import type { ProxySettings } from '../../../shared/types'
 import {
   detectClientTimezone,
   evaluateClockGate,
@@ -7,6 +9,15 @@ import {
   parseServerTimePayload,
   type ClockCheckResult,
 } from '../../../shared/clockGate'
+
+const DEFAULT_PROXY: ProxySettings = {
+  enabled: false,
+  scheme: 'http',
+  host: '',
+  port: 0,
+  bypass: '',
+  bypassLocal: true,
+}
 
 interface ClockGateProps {
   onPassed: () => void
@@ -16,6 +27,30 @@ export function ClockGate({ onPassed }: ClockGateProps) {
   const { t, isRtl } = useI18n()
   const [checking, setChecking] = useState(true)
   const [result, setResult] = useState<ClockCheckResult | null>(null)
+  const [showProxy, setShowProxy] = useState(false)
+  const [proxy, setProxy] = useState<ProxySettings | null>(null)
+
+  const toggleProxyPanel = async () => {
+    if (showProxy) {
+      setShowProxy(false)
+      return
+    }
+    if (!proxy) {
+      try {
+        const settings = (await window.api.settings.get()) as unknown as { proxy?: ProxySettings }
+        setProxy(settings.proxy || DEFAULT_PROXY)
+      } catch {
+        setProxy(DEFAULT_PROXY)
+      }
+    }
+    setShowProxy(true)
+  }
+
+  const saveProxy = async (value: ProxySettings) => {
+    setProxy(value)
+    await window.api.settings.set('proxy', value)
+    await runCheck()
+  }
 
   const runCheck = async () => {
     setChecking(true)
@@ -112,6 +147,12 @@ export function ClockGate({ onPassed }: ClockGateProps) {
           </div>
         )}
 
+        {!checking && mode === 'offline' && showProxy && proxy && (
+          <div className="rounded-2xl border border-border bg-bg p-3.5">
+            <ProxySettingsForm initial={proxy} onSave={saveProxy} saveLabel={t('proxy.saveAndRetry')} />
+          </div>
+        )}
+
         {!checking && mode === 'clock' && result && (
           <div className="space-y-3">
             <div className="rounded-2xl border border-warning/30 bg-warning/10 p-3.5 text-xs text-text leading-relaxed space-y-3">
@@ -177,6 +218,15 @@ export function ClockGate({ onPassed }: ClockGateProps) {
           >
             {checking ? t('clock.checking') : t('clock.retry')}
           </button>
+          {!checking && mode === 'offline' && (
+            <button
+              type="button"
+              onClick={() => void toggleProxyPanel()}
+              className="btn-secondary w-full text-sm py-2.5"
+            >
+              {showProxy ? t('clock.proxyHide') : t('clock.proxySettings')}
+            </button>
+          )}
           <p className="text-[11px] text-center text-text-muted leading-relaxed">
             {t('clock.footer')}
           </p>
