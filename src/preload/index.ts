@@ -107,6 +107,34 @@ export interface ElectronAPI {
       error?: string
       message?: string
     }>
+    localNetworkAccessStatus: () => Promise<{
+      chrome: boolean
+      edge: boolean
+      detail?: string
+    }>
+    enableLocalNetworkAccess: () => Promise<{
+      success: boolean
+      chromeUpdated: boolean
+      edgeUpdated: boolean
+      error?: string
+      message?: string
+    }>
+    restartChrome: () => Promise<{
+      success: boolean
+      killed: boolean
+      launched: boolean
+      exePath?: string
+      error?: string
+      message?: string
+    }>
+    restartEdge: () => Promise<{
+      success: boolean
+      killed: boolean
+      launched: boolean
+      exePath?: string
+      error?: string
+      message?: string
+    }>
     openHttpsTrustPage: () => Promise<{ success: boolean; error?: string }>
     emitNuisance: (payload: {
       callId: string
@@ -316,6 +344,12 @@ const api: ElectronAPI = {
     enableFirefoxEnterpriseRoots: () =>
       ipcRenderer.invoke('socket:enable-firefox-enterprise-roots'),
     restartFirefox: () => ipcRenderer.invoke('socket:restart-firefox'),
+    localNetworkAccessStatus: () =>
+      ipcRenderer.invoke('socket:local-network-access-status'),
+    enableLocalNetworkAccess: () =>
+      ipcRenderer.invoke('socket:enable-local-network-access'),
+    restartChrome: () => ipcRenderer.invoke('socket:restart-chrome'),
+    restartEdge: () => ipcRenderer.invoke('socket:restart-edge'),
     openHttpsTrustPage: () => ipcRenderer.invoke('socket:open-https-trust'),
     emitNuisance: (payload) => ipcRenderer.invoke('socket:emit-nuisance', payload),
     emitOperator: () => ipcRenderer.invoke('socket:emit-operator'),

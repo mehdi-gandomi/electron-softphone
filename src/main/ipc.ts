@@ -68,6 +68,12 @@ import {
   restartFirefox,
 } from './firefoxEnterpriseRoots'
 import {
+  enableLocalNetworkAccess,
+  isLocalNetworkAccessConfigured,
+  restartChrome,
+  restartEdge,
+} from './browserLocalNetworkAccess'
+import {
   getUpdaterStatus,
   initUpdater,
   checkForAppUpdate,
@@ -492,6 +498,22 @@ export function initIpc(win: BrowserWindow) {
 
   ipcMain.handle('socket:restart-firefox', () => {
     return restartFirefox()
+  })
+
+  ipcMain.handle('socket:local-network-access-status', () => {
+    return isLocalNetworkAccessConfigured()
+  })
+
+  ipcMain.handle('socket:enable-local-network-access', () => {
+    return enableLocalNetworkAccess()
+  })
+
+  ipcMain.handle('socket:restart-chrome', () => {
+    return restartChrome()
+  })
+
+  ipcMain.handle('socket:restart-edge', () => {
+    return restartEdge()
   })
 
   ipcMain.handle('socket:open-https-trust', async () => {

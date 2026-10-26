@@ -113,6 +113,34 @@ declare global {
           error?: string
           message?: string
         }>
+        localNetworkAccessStatus: () => Promise<{
+          chrome: boolean
+          edge: boolean
+          detail?: string
+        }>
+        enableLocalNetworkAccess: () => Promise<{
+          success: boolean
+          chromeUpdated: boolean
+          edgeUpdated: boolean
+          error?: string
+          message?: string
+        }>
+        restartChrome: () => Promise<{
+          success: boolean
+          killed: boolean
+          launched: boolean
+          exePath?: string
+          error?: string
+          message?: string
+        }>
+        restartEdge: () => Promise<{
+          success: boolean
+          killed: boolean
+          launched: boolean
+          exePath?: string
+          error?: string
+          message?: string
+        }>
         openHttpsTrustPage: () => Promise<{ success: boolean; error?: string }>
         emitNuisance: (payload: {
           callId: string

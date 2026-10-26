@@ -843,6 +843,10 @@ function AdvancedTab({
   const [ffBusy, setFfBusy] = useState(false)
   const [ffRestartBusy, setFfRestartBusy] = useState(false)
   const [ffMessage, setFfMessage] = useState('')
+  const [lnaStatus, setLnaStatus] = useState<{ chrome: boolean; edge: boolean } | null>(null)
+  const [lnaBusy, setLnaBusy] = useState(false)
+  const [lnaRestartBusy, setLnaRestartBusy] = useState<'chrome' | 'edge' | null>(null)
+  const [lnaMessage, setLnaMessage] = useState('')
 
   const refreshTlsStatus = () => {
     window.api.socket
@@ -864,9 +868,20 @@ function AdvancedTab({
       .catch(() => setFfConfigured(false))
   }
 
+  const refreshLnaStatus = () => {
+    window.api.socket
+      .localNetworkAccessStatus()
+      .then((s) => {
+        setLnaStatus({ chrome: !!s.chrome, edge: !!s.edge })
+        if (s.detail && !s.chrome && !s.edge) setLnaMessage(s.detail)
+      })
+      .catch(() => setLnaStatus({ chrome: false, edge: false }))
+  }
+
   useEffect(() => {
     refreshTlsStatus()
     refreshFirefoxStatus()
+    refreshLnaStatus()
   }, [])
 
   const handleInstallTls = async () => {
@@ -935,6 +950,56 @@ function AdvancedTab({
       setFfMessage(err instanceof Error ? err.message : t('settings.advanced.firefoxRestartFailed'))
     } finally {
       setFfRestartBusy(false)
+    }
+  }
+
+  const handleEnableLna = async () => {
+    const ok = window.confirm(t('settings.advanced.lnaConfirm'))
+    if (!ok) return
+    setLnaBusy(true)
+    setLnaMessage('')
+    try {
+      const result = await window.api.socket.enableLocalNetworkAccess()
+      if (result.success) {
+        setLnaStatus((prev) => ({
+          chrome: result.chromeUpdated || !!prev?.chrome,
+          edge: result.edgeUpdated || !!prev?.edge,
+        }))
+        setLnaMessage(result.message || t('settings.advanced.lnaDone'))
+      } else {
+        setLnaMessage(result.error || t('settings.advanced.lnaFailed'))
+      }
+    } catch (err) {
+      setLnaMessage(err instanceof Error ? err.message : t('settings.advanced.lnaFailed'))
+    } finally {
+      setLnaBusy(false)
+      refreshLnaStatus()
+    }
+  }
+
+  const handleRestartBrowserLna = async (browser: 'chrome' | 'edge') => {
+    const ok = window.confirm(
+      browser === 'chrome'
+        ? t('settings.advanced.lnaRestartChromeConfirm')
+        : t('settings.advanced.lnaRestartEdgeConfirm')
+    )
+    if (!ok) return
+    setLnaRestartBusy(browser)
+    setLnaMessage('')
+    try {
+      const result =
+        browser === 'chrome'
+          ? await window.api.socket.restartChrome()
+          : await window.api.socket.restartEdge()
+      if (result.success) {
+        setLnaMessage(result.message || t('settings.advanced.lnaRestartDone'))
+      } else {
+        setLnaMessage(result.error || t('settings.advanced.lnaRestartFailed'))
+      }
+    } catch (err) {
+      setLnaMessage(err instanceof Error ? err.message : t('settings.advanced.lnaRestartFailed'))
+    } finally {
+      setLnaRestartBusy(null)
     }
   }
 
@@ -1093,6 +1158,67 @@ function AdvancedTab({
           {ffMessage ? (
             <p className={`text-[11px] leading-relaxed ${ffConfigured || /reopen|باز|restart|quit/i.test(ffMessage) ? 'text-success' : 'text-error'}`}>
               {ffMessage}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="mt-4 pt-3 border-t border-border space-y-2">
+          <p className="text-xs text-text-secondary leading-relaxed">{t('settings.advanced.lnaHelp')}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              title={t('settings.advanced.lnaHint')}
+              onClick={() => void handleEnableLna()}
+              disabled={lnaBusy || lnaRestartBusy !== null}
+              className="btn-primary text-xs py-1.5 px-3 disabled:opacity-50"
+            >
+              {lnaBusy
+                ? t('settings.advanced.lnaWorking')
+                : lnaStatus?.chrome && lnaStatus?.edge
+                  ? t('settings.advanced.lnaAgain')
+                  : t('settings.advanced.lnaEnable')}
+            </button>
+            <button
+              type="button"
+              title={t('settings.advanced.lnaRestartHint')}
+              onClick={() => void handleRestartBrowserLna('chrome')}
+              disabled={lnaBusy || lnaRestartBusy !== null}
+              className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-50"
+            >
+              {lnaRestartBusy === 'chrome'
+                ? t('settings.advanced.lnaRestartWorking')
+                : t('settings.advanced.lnaRestartChrome')}
+            </button>
+            <button
+              type="button"
+              title={t('settings.advanced.lnaRestartHint')}
+              onClick={() => void handleRestartBrowserLna('edge')}
+              disabled={lnaBusy || lnaRestartBusy !== null}
+              className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-50"
+            >
+              {lnaRestartBusy === 'edge'
+                ? t('settings.advanced.lnaRestartWorking')
+                : t('settings.advanced.lnaRestartEdge')}
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {lnaStatus?.chrome ? (
+              <span className="text-[11px] text-success">{t('settings.advanced.lnaChromeConfigured')}</span>
+            ) : (
+              <span className="text-[11px] text-text-muted">{t('settings.advanced.lnaChromeMissing')}</span>
+            )}
+            {lnaStatus?.edge ? (
+              <span className="text-[11px] text-success">{t('settings.advanced.lnaEdgeConfigured')}</span>
+            ) : (
+              <span className="text-[11px] text-text-muted">{t('settings.advanced.lnaEdgeMissing')}</span>
+            )}
+          </div>
+          <p className="text-[11px] text-text-muted leading-relaxed">
+            {t('settings.advanced.lnaHint')}
+          </p>
+          {lnaMessage ? (
+            <p className={`text-[11px] leading-relaxed ${lnaStatus?.chrome || lnaStatus?.edge || /reopen|باز|restart|quit|configur|اعمال/i.test(lnaMessage) ? 'text-success' : 'text-error'}`}>
+              {lnaMessage}
             </p>
           ) : null}
         </div>
