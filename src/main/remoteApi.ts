@@ -276,7 +276,9 @@ export function postBlacklistEntry(input: {
 }): Promise<RemoteApiResponse> {
   const body: Record<string, unknown> = {
     national_code: normalizeNationalCode(input.nationalCode),
-    caller_id: String(input.callerId || '').trim().slice(0, 32),
+    // Digits only, no prefix rewriting: the server validates /^\d{4,32}$/ on caller_id
+    // and short internal extensions must keep the exact digits the block was made from.
+    caller_id: String(input.callerId || '').replace(/\D+/g, '').slice(0, 32),
     blacklisted_at: input.blacklistedAt,
   }
   const extension = String(input.extension || '').trim()

@@ -8,7 +8,7 @@ import type {
   BlacklistSyncState,
 } from '../shared/types'
 import { normalizePhoneNumber, phoneNumbersMatch } from '../shared/phone'
-import { postBlacklistEntry } from './remoteApi'
+import { postBlacklistEntry, type RemoteApiResponse } from './remoteApi'
 import { currentAppVersion, envelopeOk, operatorIdentity } from './operatorMetrics'
 import { addLog } from './sip/transport'
 
@@ -196,6 +196,24 @@ function setSyncState(id: string, state: BlacklistSyncState, error = ''): void {
 }
 
 /**
+ * Prefer the server's own wording for a rejected row: validation failures come back
+ * as HTTP 200 + `status: "error"`, where a bare status code would read like success.
+ */
+function responseError(response: RemoteApiResponse): string {
+  if (response.error) return response.error
+  const json = response.json
+  if (json && typeof json === 'object') {
+    const record = json as Record<string, unknown>
+    for (const key of ['message', 'msg', 'error', 'detail', 'errors']) {
+      const value = record[key]
+      if (typeof value === 'string' && value.trim()) return value.trim().slice(0, 200)
+      if (value && typeof value === 'object') return JSON.stringify(value).slice(0, 200)
+    }
+  }
+  return `HTTP ${response.status}`
+}
+
+/**
  * Fire-and-forget logging of one block (operator id, date/time, caller id, reason).
  * Network/API failures only mark the entry — they never affect the call or the UI.
  */
@@ -221,7 +239,7 @@ export async function pushBlacklistEntry(id: string): Promise<BlacklistEntry | n
       setSyncState(id, 'synced')
       addLog('info', `[blacklist] logged caller=${entry.number}`)
     } else {
-      const message = response.error || `HTTP ${response.status}`
+      const message = responseError(response)
       setSyncState(id, 'failed', message)
       addLog('error', `[blacklist] logging failed caller=${entry.number}: ${message}`)
     }
