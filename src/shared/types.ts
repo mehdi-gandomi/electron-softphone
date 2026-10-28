@@ -125,6 +125,49 @@ export interface CallRecord {
   issabelId?: string
 }
 
+// --- Caller Blacklist ---
+export type BlacklistSyncState = 'pending' | 'synced' | 'failed'
+export type BlacklistSource = 'incoming' | 'history' | 'manual'
+
+export interface BlacklistEntry {
+  /** `bl-${epochMs}` — stable local id, also used for retry */
+  id: string
+  /** Digits-only normalized caller id (comparison key) */
+  number: string
+  /** Caller id exactly as received, for display */
+  rawNumber: string
+  name: string
+  /** Optional free text — empty string when the operator skipped it */
+  reason: string
+  /** Operator national code at the time of blocking ('' when not logged in) */
+  operatorId: string
+  /** Operator extension at the time of blocking */
+  extension: string
+  callId: string
+  /** Issabel/Asterisk uniqueid of the blocked call, when present */
+  issabelId: string
+  source: BlacklistSource
+  createdAt: number
+  /** ISO-8601 UTC timestamp sent to the logging API */
+  createdAtIso: string
+  /** Inbound calls auto-declined from this caller since blocking */
+  hitCount: number
+  lastHitAt: number
+  syncState: BlacklistSyncState
+  syncError: string
+}
+
+/** Payload accepted by `blacklist:add` (main process fills the rest). */
+export interface BlacklistAddInput {
+  number: string
+  rawNumber?: string
+  name?: string
+  reason?: string
+  callId?: string
+  issabelId?: string
+  source?: BlacklistSource
+}
+
 // --- Settings ---
 export type Locale = 'fa' | 'en'
 
@@ -142,6 +185,8 @@ export interface AppSettings {
   inputDevice: string
   outputDevice: string
   dndEnabled: boolean
+  /** When true, inbound calls from blacklisted caller IDs are declined silently */
+  blacklistEnabled: boolean
   callForwardEnabled: boolean
   callForwardNumber: string
   autoAnswer: boolean

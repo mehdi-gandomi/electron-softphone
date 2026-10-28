@@ -1069,6 +1069,7 @@ function AdvancedTab({
 
       <Section title={t('settings.advanced.behavior')}>
         <Toggle label={t('settings.advanced.dnd')} checked={settings.dndEnabled} onChange={(v) => onUpdate('dndEnabled', v)} />
+        <Toggle label={t('settings.advanced.blacklist')} checked={settings.blacklistEnabled} onChange={(v) => onUpdate('blacklistEnabled', v)} />
         <Toggle label={t('settings.advanced.autoAnswer')} checked={settings.autoAnswer} onChange={(v) => onUpdate('autoAnswer', v)} />
         <Toggle label={t('settings.advanced.minimizeTray')} checked={settings.minimizeToTray} onChange={(v) => onUpdate('minimizeToTray', v)} />
         <Toggle label={t('settings.advanced.debugLogging')} checked={settings.enableLogging} onChange={(v) => onUpdate('enableLogging', v)} />

@@ -33,6 +33,7 @@ const defaults: AppSettings = {
   inputDevice: '',
   outputDevice: '',
   dndEnabled: false,
+  blacklistEnabled: true,
   callForwardEnabled: false,
   callForwardNumber: '',
   autoAnswer: false,
@@ -217,6 +218,7 @@ function normalizeInPlace(settings: AppSettings): void {
   if (typeof settings.latestShiftLookup === 'undefined') settings.latestShiftLookup = null
   if (typeof settings.authSession === 'undefined') settings.authSession = null
   if (typeof settings.autoRecordCalls !== 'boolean') settings.autoRecordCalls = true
+  if (typeof settings.blacklistEnabled !== 'boolean') settings.blacklistEnabled = true
   if (typeof settings.recordingStereo !== 'boolean') settings.recordingStereo = false
   if (typeof settings.recordingPath !== 'string') settings.recordingPath = ''
   if (typeof settings.micVolume !== 'number' || settings.micVolume === 0.8) settings.micVolume = 1

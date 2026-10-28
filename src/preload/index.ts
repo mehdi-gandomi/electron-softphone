@@ -160,7 +160,7 @@ export interface ElectronAPI {
       callerId?: string
       callerName?: string
       issabelId?: string
-    }) => Promise<{ success: boolean; callId?: string; error?: string }>
+    }) => Promise<{ success: boolean; callId?: string; blocked?: boolean; error?: string }>
     logError: (message: string, raw?: string) => Promise<boolean>
     openMicPrivacySettings: () => Promise<{ success: boolean; error?: string }>
   }
@@ -188,6 +188,21 @@ export interface ElectronAPI {
     remove: (id: string) => Promise<import('../shared/types').CallRecord[]>
     clear: () => Promise<import('../shared/types').CallRecord[]>
     merge: (records: import('../shared/types').CallRecord[]) => Promise<import('../shared/types').CallRecord[]>
+  }
+
+  blacklist: {
+    list: () => Promise<import('../shared/types').BlacklistEntry[]>
+    has: (number: string) => Promise<boolean>
+    add: (
+      payload: import('../shared/types').BlacklistAddInput
+    ) => Promise<{ success: boolean; entry?: import('../shared/types').BlacklistEntry; error?: string }>
+    remove: (id: string) => Promise<{ success: boolean; entries: import('../shared/types').BlacklistEntry[] }>
+    clear: () => Promise<{ success: boolean; entries: import('../shared/types').BlacklistEntry[] }>
+    resync: (id: string) => Promise<{
+      success: boolean
+      entry?: import('../shared/types').BlacklistEntry
+      error?: string
+    }>
   }
 
   auth: {
@@ -392,6 +407,15 @@ const api: ElectronAPI = {
     remove: (id) => ipcRenderer.invoke('history:remove', id),
     clear: () => ipcRenderer.invoke('history:clear'),
     merge: (records) => ipcRenderer.invoke('history:merge', records),
+  },
+
+  blacklist: {
+    list: () => ipcRenderer.invoke('blacklist:list'),
+    has: (number) => ipcRenderer.invoke('blacklist:has', number),
+    add: (payload) => ipcRenderer.invoke('blacklist:add', payload),
+    remove: (id) => ipcRenderer.invoke('blacklist:remove', id),
+    clear: () => ipcRenderer.invoke('blacklist:clear'),
+    resync: (id) => ipcRenderer.invoke('blacklist:resync', id),
   },
 
   auth: {

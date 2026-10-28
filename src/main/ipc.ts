@@ -16,7 +16,7 @@ import {
   isLoginOriginAccount,
   clearLoginSessionCache,
 } from './store'
-import type { SipAccount, CallInfo, ScreenPopParam, ScreenPopParamSource } from '../shared/types'
+import type { SipAccount, CallInfo, ScreenPopParam, ScreenPopParamSource, BlacklistAddInput } from '../shared/types'
 import https from 'https'
 import http from 'http'
 import {
@@ -48,6 +48,16 @@ import {
   setCallHistory,
 } from './callHistory'
 import { postAuthLogin, postShiftInfo, getExtensionsStatus, postReserveExtension, postLogoutExtension } from './remoteApi'
+import {
+  addBlacklistEntry,
+  attachBlacklistNotify,
+  blacklistExists,
+  clearBlacklist,
+  getBlacklist,
+  recordBlacklistHit,
+  removeBlacklistEntry,
+  resyncBlacklistEntry,
+} from './blacklist'
 import { currentAppVersion, reportCallEvent, reportDnd, reportEndedCall, syncOperatorAppVersion } from './operatorMetrics'
 import { fetchEmdadServerTime } from './clockCheck'
 import {
@@ -110,6 +120,10 @@ export function initIpc(win: BrowserWindow) {
   mainWindow = win
   initUpdater(win)
   setSocketEndCallHandler(endCallsForPayload)
+  attachBlacklistNotify((entries) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    mainWindow.webContents.send('blacklist:changed', entries)
+  })
 
   if (!realtimeLogForwarderInstalled) {
     realtimeLogForwarderInstalled = true
@@ -568,12 +582,19 @@ export function initIpc(win: BrowserWindow) {
       if (!mainWindow || mainWindow.isDestroyed()) {
         return { success: false, error: 'Window not ready' }
       }
+      const callerId = String(payload?.callerId || '09121234567').trim() || '09121234567'
+      // Mirror the real INVITE path so the blacklist can be exercised without a PBX
+      if (getSettings().blacklistEnabled && blacklistExists(callerId)) {
+        addLog('info', `[blacklist] emulate blocked caller=${callerId}`)
+        recordBlacklistHit(callerId, `mock-${Date.now()}`)
+        return { success: true, blocked: true }
+      }
       const call = createMockIncomingCall(payload || {})
       mockCalls.set(call.id, call)
       mainWindow.webContents.send('sip:incoming-call', call)
       sendWebhookForEvent('incoming_call', call)
       emitIncomingCall(call)
-      return { success: true, callId: call.id }
+      return { success: true, callId: call.id, blocked: false }
     }
   )
 
@@ -634,6 +655,32 @@ export function initIpc(win: BrowserWindow) {
   ipcMain.handle('history:remove', (_e, id: string) => removeCallHistoryRecord(String(id || '')))
   ipcMain.handle('history:clear', () => clearCallHistory())
   ipcMain.handle('history:merge', (_e, records: unknown) => mergeCallHistory(records))
+
+  // Caller blacklist (local source of truth + backend logging)
+  ipcMain.handle('blacklist:list', () => getBlacklist())
+
+  ipcMain.handle('blacklist:has', (_e, number: string) => blacklistExists(String(number || '')))
+
+  ipcMain.handle('blacklist:add', (_e, payload: BlacklistAddInput) => {
+    const entry = addBlacklistEntry(payload || ({} as BlacklistAddInput))
+    if (!entry) {
+      return { success: false, error: 'شماره تماس‌گیرنده نامعتبر است' }
+    }
+    return { success: true, entry }
+  })
+
+  ipcMain.handle('blacklist:remove', (_e, id: string) => ({
+    success: true,
+    entries: removeBlacklistEntry(String(id || '')),
+  }))
+
+  ipcMain.handle('blacklist:clear', () => ({ success: true, entries: clearBlacklist() }))
+
+  ipcMain.handle('blacklist:resync', async (_e, id: string) => {
+    const entry = await resyncBlacklistEntry(String(id || ''))
+    if (!entry) return { success: false, error: 'blacklist-entry-not-found' }
+    return { success: entry.syncState === 'synced', entry, error: entry.syncError }
+  })
 
   // Auth / shift APIs (main-process fetch avoids renderer CORS)
   ipcMain.handle('auth:shift-info', async (_e, nationalCode: string) => {

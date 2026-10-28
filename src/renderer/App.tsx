@@ -7,6 +7,7 @@ import { I18nProvider, useI18n } from './lib/i18n'
 import { initNotifications, notifyIncomingCall, closeIncomingCallNotification } from './lib/notifications'
 import { ContactList } from './components/contacts/ContactList'
 import { CallHistory } from './components/history/CallHistory'
+import { BlacklistPage } from './components/blacklist/BlacklistPage'
 import { Settings } from './components/settings/Settings'
 import { AutoFillForm } from './components/autofill/AutoFillForm'
 import { ActiveCall } from './components/call/ActiveCall'
@@ -23,6 +24,7 @@ import { ProfilePanel } from './components/profile/ProfilePanel'
 import { useSipStore } from './stores/sipStore'
 import { useCallStore } from './stores/callStore'
 import { useHistoryStore, hydrateCallHistory } from './stores/historyStore'
+import { hydrateBlacklist, subscribeBlacklistChanges } from './stores/blacklistStore'
 import { logoutExtension } from './lib/extensionsApi'
 import { logAppError } from './lib/appLog'
 import type {
@@ -38,7 +40,7 @@ import type {
   UserProfile,
 } from '../shared/types'
 
-type Page = 'dialpad' | 'contacts' | 'history' | 'settings' | 'autofill' | 'profile'
+type Page = 'dialpad' | 'contacts' | 'history' | 'blacklist' | 'settings' | 'autofill' | 'profile'
 
 type CallEndedPayload = {
   callId: string
@@ -102,6 +104,9 @@ function AppContent() {
       setSettings(value as AppSettings)
     })
     void hydrateCallHistory()
+    void hydrateBlacklist()
+    const unsubscribeBlacklist = subscribeBlacklistChanges()
+    return unsubscribeBlacklist
   }, [])
 
   const userAccess: UserAccessState = settings?.userAccess || {
@@ -616,6 +621,7 @@ function AppContent() {
             )}
             {page === 'contacts' && <ContactList />}
             {page === 'history' && <CallHistory />}
+            {page === 'blacklist' && <BlacklistPage />}
             {page === 'settings' && <Settings />}
             {page === 'profile' && (
               <ProfilePanel

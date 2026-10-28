@@ -145,7 +145,11 @@ export function DebugLog() {
         issabelId: emulateIssabelId || undefined,
       })
       if (result.success) {
-        setEmulateMsg(t('debug.emulateOk', { id: result.callId || '' }))
+        setEmulateMsg(
+          result.blocked
+            ? t('debug.emulateBlocked')
+            : t('debug.emulateOk', { id: result.callId || '' })
+        )
       } else {
         setEmulateMsg(result.error || t('debug.emulateFailed'))
       }

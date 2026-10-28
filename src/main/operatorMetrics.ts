@@ -17,7 +17,8 @@ export function currentAppVersion(): string {
   }
 }
 
-function operatorIdentity(): { nationalCode: string; extension?: string } | null {
+/** Logged-in operator identity, or null when the national code is missing/invalid. */
+export function operatorIdentity(): { nationalCode: string; extension?: string } | null {
   const access = getSettings().userAccess
   const nationalCode = normalizeNationalCode(access?.profile?.nationalCode || '')
   if (!/^\d{10}$/.test(nationalCode)) return null
@@ -93,7 +94,8 @@ function tehranDateYmd(): string {
   }).format(new Date())
 }
 
-function envelopeOk(json: unknown): boolean {
+/** Shared API envelope check: `status: "error"` means the row was not stored. */
+export function envelopeOk(json: unknown): boolean {
   if (!json || typeof json !== 'object') return true
   const status = String((json as { status?: unknown }).status || '')
   return status !== 'error'

@@ -1,4 +1,4 @@
-import type { SipAccount, RegistrationInfo, CallInfo, CallState, CallRecord } from '../shared/types'
+import type { SipAccount, RegistrationInfo, CallInfo, CallState, CallRecord, BlacklistEntry, BlacklistAddInput } from '../shared/types'
 
 declare module '*.png' {
   const src: string
@@ -162,7 +162,7 @@ declare global {
           callerId?: string
           callerName?: string
           issabelId?: string
-        }) => Promise<{ success: boolean; callId?: string; error?: string }>
+        }) => Promise<{ success: boolean; callId?: string; blocked?: boolean; error?: string }>
         logError: (message: string, raw?: string) => Promise<boolean>
         openMicPrivacySettings: () => Promise<{ success: boolean; error?: string }>
       }
@@ -187,6 +187,14 @@ declare global {
         remove: (id: string) => Promise<CallRecord[]>
         clear: () => Promise<CallRecord[]>
         merge: (records: CallRecord[]) => Promise<CallRecord[]>
+      }
+      blacklist: {
+        list: () => Promise<BlacklistEntry[]>
+        has: (number: string) => Promise<boolean>
+        add: (payload: BlacklistAddInput) => Promise<{ success: boolean; entry?: BlacklistEntry; error?: string }>
+        remove: (id: string) => Promise<{ success: boolean; entries: BlacklistEntry[] }>
+        clear: () => Promise<{ success: boolean; entries: BlacklistEntry[] }>
+        resync: (id: string) => Promise<{ success: boolean; entry?: BlacklistEntry; error?: string }>
       }
       auth: {
         shiftInfo: (nationalCode: string) => Promise<{

@@ -23,6 +23,7 @@ import { getSocketClientCount } from '../socketServer'
 import { extractIssabelUniqueId, listCustomSipHeaders } from './issabelId'
 import { AudioSession } from '../rtp/session'
 import { getSettings } from '../store'
+import { isNumberBlacklisted, recordBlacklistHit } from '../blacklist'
 import { CallRecorder } from '../recording'
 import type { SipAccount, CallInfo, CallFailReason, CallResult, Codec } from '../../shared/types'
 
@@ -1705,6 +1706,35 @@ export class SipEngine extends EventEmitter {
       ua: getHeader(msg, 'user-agent') || '',
       socketClients: getSocketClientCount(),
     })
+
+    // Blacklisted caller: decline silently — no ringing, no UI, no history row
+    if (getSettings().blacklistEnabled && isNumberBlacklisted(remoteUser)) {
+      callInfo.state = 'ended'
+      callInfo.endTime = Date.now()
+      const decline: SipMessage = {
+        isRequest: false,
+        statusCode: 603,
+        reasonPhrase: 'Decline',
+        headers: {
+          'via': viaHeader,
+          'from': fromHeader,
+          'to': `${toHeader};tag=${toTag}`,
+          'call-id': callId,
+          'cseq': cseq,
+          'user-agent': 'VoxPhone/1.0',
+          'content-length': '0',
+        },
+        body: '',
+      }
+      this.declinedInvites.set(callId, decline)
+      setTimeout(() => this.declinedInvites.delete(callId), 40000)
+      addLog('info', `Blacklist: sending 603 Decline to ${rinfo.address}:${rinfo.port}`)
+      this.logCall('BLACKLIST', callId, { caller: remoteUser, uniqueid: issabelId })
+      await this.transport.send(decline, rinfo.address, rinfo.port)
+      recordBlacklistHit(remoteUser, callId)
+      this.emitCallEnded(callId, 'rejected', { silent: true })
+      return
+    }
 
     if (getSettings().dndEnabled) {
       callInfo.state = 'ended'

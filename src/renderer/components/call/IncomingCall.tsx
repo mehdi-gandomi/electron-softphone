@@ -1,6 +1,7 @@
-import { useEffect, useCallback, useRef } from 'react'
+import { useEffect, useCallback, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { useCallStore } from '../../stores/callStore'
+import { useBlacklistStore } from '../../stores/blacklistStore'
 import { useI18n } from '../../lib/i18n'
 import { applyOutputSink, normalizeDeviceId } from '../../lib/audioDevices'
 
@@ -37,6 +38,14 @@ export function IncomingCall() {
   const ringTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const blobUrlRef = useRef<string | null>(null)
+  const [showBlacklist, setShowBlacklist] = useState(false)
+  const [blacklistReason, setBlacklistReason] = useState('')
+  const [blacklistError, setBlacklistError] = useState('')
+  const [blacklistBusy, setBlacklistBusy] = useState(false)
+  // Keep the auto-reject timeout readable without re-running the ringtone effect
+  const blacklistOpenRef = useRef(false)
+  blacklistOpenRef.current = showBlacklist
+  const alreadyBlacklisted = useBlacklistStore((s) => s.has(incomingCall?.remoteNumber))
 
   const stopRingtone = useCallback(() => {
     if (ringTimerRef.current) {
@@ -154,6 +163,14 @@ export function IncomingCall() {
   const answeringRef = useRef(false)
 
   useEffect(() => {
+    // Reset the blacklist prompt for every new call
+    setShowBlacklist(false)
+    setBlacklistReason('')
+    setBlacklistError('')
+    setBlacklistBusy(false)
+  }, [incomingCall?.id])
+
+  useEffect(() => {
     if (!incomingCall || waitingOnActiveCall) {
       stopRingtone()
       return
@@ -163,6 +180,8 @@ export function IncomingCall() {
     const callId = incomingCall.id
     const timer = setTimeout(() => {
       if (answeringRef.current) return
+      // Don't drop the call under the operator while they are writing a reason
+      if (blacklistOpenRef.current) return
       const current = useCallStore.getState().incomingCall
       if (!current || current.id !== callId) return
       if (hasEstablishedCall(callId)) return
@@ -194,6 +213,30 @@ export function IncomingCall() {
     await window.api.sip.hangupCall(incomingCall.id)
     setIncomingCall(null)
   }, [incomingCall, setIncomingCall, stopRingtone])
+
+  const handleBlacklistSubmit = useCallback(async () => {
+    if (!incomingCall) return
+    setBlacklistBusy(true)
+    setBlacklistError('')
+    const error = await useBlacklistStore.getState().add({
+      number: incomingCall.remoteNumber,
+      rawNumber: incomingCall.remoteNumber,
+      name: incomingCall.remoteName,
+      reason: blacklistReason.trim(),
+      callId: incomingCall.id,
+      issabelId: incomingCall.issabelId,
+      source: 'incoming',
+    })
+    if (error) {
+      setBlacklistError(error)
+      setBlacklistBusy(false)
+      return
+    }
+    // Number is blocked first, then the live call is declined (603)
+    setBlacklistBusy(false)
+    setShowBlacklist(false)
+    await handleReject()
+  }, [blacklistReason, handleReject, incomingCall])
 
   if (!incomingCall || waitingOnActiveCall) return null
 
@@ -239,34 +282,90 @@ export function IncomingCall() {
           )}
         </div>
 
-        <div className="flex items-center justify-center gap-8 mt-8 mb-2">
-          <div className="flex flex-col items-center gap-2">
-            <button
-              onClick={handleAnswer}
-              className="w-[4.5rem] h-[4.5rem] rounded-full bg-success hover:bg-success-hover flex items-center justify-center transition-all duration-200 glow-success active:scale-90"
-              aria-label={t('incoming.answer')}
-            >
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" className="text-text-inverse">
-                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>
-              </svg>
-            </button>
-            <span className="text-xs font-medium text-success">{t('incoming.answer')}</span>
+        {showBlacklist ? (
+          <div className="mt-6 space-y-2">
+            <label className="block text-xs text-text-secondary">{t('incoming.blacklist.reason')}</label>
+            <textarea
+              value={blacklistReason}
+              onChange={(e) => setBlacklistReason(e.target.value)}
+              rows={3}
+              maxLength={500}
+              autoFocus
+              className="input-field text-sm resize-none"
+              placeholder={t('incoming.blacklist.reasonPlaceholder')}
+            />
+            {blacklistError && (
+              <p className="text-[11px] text-error">{blacklistError}</p>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowBlacklist(false)}
+                className="px-3 py-1.5 rounded-lg text-xs text-text-secondary hover:text-text transition-colors"
+              >
+                {t('incoming.blacklist.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleBlacklistSubmit()}
+                disabled={blacklistBusy}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-danger text-text-inverse hover:bg-danger-hover disabled:opacity-60 transition-colors"
+              >
+                {blacklistBusy ? t('incoming.blacklist.saving') : t('incoming.blacklist.confirm')}
+              </button>
+            </div>
           </div>
+        ) : (
+          <>
+            <div className="flex items-center justify-center gap-8 mt-8 mb-2">
+              <div className="flex flex-col items-center gap-2">
+                <button
+                  onClick={handleAnswer}
+                  className="w-[4.5rem] h-[4.5rem] rounded-full bg-success hover:bg-success-hover flex items-center justify-center transition-all duration-200 glow-success active:scale-90"
+                  aria-label={t('incoming.answer')}
+                >
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" className="text-text-inverse">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>
+                  </svg>
+                </button>
+                <span className="text-xs font-medium text-success">{t('incoming.answer')}</span>
+              </div>
 
-          <div className="flex flex-col items-center gap-2">
-            <button
-              onClick={handleReject}
-              className="w-[4.5rem] h-[4.5rem] rounded-full bg-danger hover:bg-danger-hover flex items-center justify-center transition-all duration-200 glow-error active:scale-90"
-              aria-label={t('incoming.reject')}
-            >
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="text-text-inverse">
-                <path d="M10.68 13.31a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 24 20.92v3a2 2 0 0 1-8.63-3.07"/>
-                <line x1="1" y1="1" x2="23" y2="23" />
-              </svg>
-            </button>
-            <span className="text-xs font-medium text-error">{t('incoming.reject')}</span>
-          </div>
-        </div>
+              <div className="flex flex-col items-center gap-2">
+                <button
+                  onClick={handleReject}
+                  className="w-[4.5rem] h-[4.5rem] rounded-full bg-danger hover:bg-danger-hover flex items-center justify-center transition-all duration-200 glow-error active:scale-90"
+                  aria-label={t('incoming.reject')}
+                >
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="text-text-inverse">
+                    <path d="M10.68 13.31a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 24 20.92v3a2 2 0 0 1-8.63-3.07"/>
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                </button>
+                <span className="text-xs font-medium text-error">{t('incoming.reject')}</span>
+              </div>
+            </div>
+
+            {!alreadyBlacklisted && (
+              <div className="flex justify-center mt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowBlacklist(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-error border border-error/40 hover:bg-error/10 transition-colors"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+                  </svg>
+                  {t('incoming.blacklist')}
+                </button>
+              </div>
+            )}
+            {alreadyBlacklisted && (
+              <p className="text-center text-[11px] text-error mt-3">{t('incoming.blacklist.badge')}</p>
+            )}
+          </>
+        )}
       </motion.div>
     </div>
   )

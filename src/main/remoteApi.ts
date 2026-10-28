@@ -258,6 +258,43 @@ export function postDndEvent(input: {
   return remoteJsonPost('/ecrc/api/emdad-phone/dnd', body)
 }
 
+/**
+ * Log a caller-ID block to the backend (operator id + date/time + caller id + reason).
+ * Endpoint is append-only; the softphone keeps its own local blacklist as the
+ * source of truth for auto-reject, so a failure here must never block the UI.
+ */
+export function postBlacklistEntry(input: {
+  nationalCode: string
+  extension?: string
+  callerId: string
+  callerName?: string
+  reason?: string
+  issabelId?: string
+  calledNumber?: string
+  blacklistedAt: string
+  appVersion?: string
+}): Promise<RemoteApiResponse> {
+  const body: Record<string, unknown> = {
+    national_code: normalizeNationalCode(input.nationalCode),
+    caller_id: String(input.callerId || '').trim().slice(0, 32),
+    blacklisted_at: input.blacklistedAt,
+  }
+  const extension = String(input.extension || '').trim()
+  if (extension) body.extension = extension
+  const callerName = String(input.callerName || '').trim()
+  if (callerName) body.caller_name = callerName.slice(0, 120)
+  const reason = String(input.reason || '').trim()
+  if (reason) body.reason = reason.slice(0, 500)
+  const issabelId = String(input.issabelId || '').trim()
+  if (issabelId && issabelId.toLowerCase() !== 'null') body.issabel_id = issabelId
+  const calledNumber = String(input.calledNumber || '').trim()
+  if (calledNumber) body.called_number = calledNumber.slice(0, 32)
+  return remoteJsonPost(
+    '/ecrc/api/emdad-phone/blacklist',
+    withAppVersion(body, input.appVersion)
+  )
+}
+
 function withAppVersion(
   body: Record<string, unknown>,
   appVersion?: string
