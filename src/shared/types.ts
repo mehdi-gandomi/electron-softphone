@@ -168,6 +168,42 @@ export interface BlacklistAddInput {
   source?: BlacklistSource
 }
 
+/**
+ * One un-block event. Kept after the blacklist row itself is deleted, so the
+ * logging API can still update the original block row (`unblocked_by`/`unblocked_at`)
+ * by the same `(blocked_by, caller_id, blacklisted_at)` key it was logged with.
+ */
+export interface BlacklistReleaseEntry {
+  /** `blr-${epochMs}` — stable local id, also used for retry */
+  id: string
+  /** Digits-only normalized caller id (the released number) */
+  number: string
+  rawNumber: string
+  name: string
+  /** National code of the operator who blocked it (row lookup key) */
+  blockedBy: string
+  /** National code of the operator who released it */
+  unblockedBy: string
+  /** Extension of the operator who released it */
+  extension: string
+  /** Original block time — part of the row lookup key */
+  blacklistedAt: number
+  blacklistedAtIso: string
+  releasedAt: number
+  /** ISO-8601 UTC timestamp sent to the logging API */
+  unblockedAtIso: string
+  /** Free text the operator gave when blocking */
+  reason: string
+  /** Issabel/Asterisk uniqueid of the blocked call, when it was captured */
+  issabelId: string
+  /** Inbound calls that were auto-declined while the number was blocked */
+  hitCount: number
+  /** True when the original block was confirmed stored on the server */
+  blockWasSynced: boolean
+  syncState: BlacklistSyncState
+  syncError: string
+}
+
 // --- Settings ---
 export type Locale = 'fa' | 'en'
 

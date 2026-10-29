@@ -53,6 +53,7 @@ import {
   attachBlacklistNotify,
   blacklistExists,
   clearBlacklist,
+  flushPendingBlacklistReleases,
   getBlacklist,
   recordBlacklistHit,
   removeBlacklistEntry,
@@ -124,6 +125,11 @@ export function initIpc(win: BrowserWindow) {
     if (!mainWindow || mainWindow.isDestroyed()) return
     mainWindow.webContents.send('blacklist:changed', entries)
   })
+
+  // Un-blocks made while the API was down: retry the stored release log once per start.
+  setTimeout(() => {
+    void flushPendingBlacklistReleases()
+  }, 8000)
 
   if (!realtimeLogForwarderInstalled) {
     realtimeLogForwarderInstalled = true

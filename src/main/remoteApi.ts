@@ -297,6 +297,52 @@ export function postBlacklistEntry(input: {
   )
 }
 
+/**
+ * Release a caller id: stamps `unblocked_by` / `unblocked_at` on the existing
+ * blacklist row, matched by (blocked_by, caller_id, blacklisted_at). No new table.
+ * Append-only logging stays authoritative locally, so failures only mark the row.
+ */
+export function postBlacklistUnblock(input: {
+  /** Operator releasing the number (also sent as national_code, the request actor) */
+  unblockedBy: string
+  /** Operator who created the block row — part of the lookup key */
+  blockedBy: string
+  callerId: string
+  blacklistedAt: string
+  unblockedAt: string
+  extension?: string
+  callerName?: string
+  reason?: string
+  issabelId?: string
+  blockedCalls?: number
+  appVersion?: string
+}): Promise<RemoteApiResponse> {
+  const nationalCode = normalizeNationalCode(input.unblockedBy)
+  const body: Record<string, unknown> = {
+    national_code: nationalCode,
+    unblocked_by: nationalCode,
+    blocked_by: normalizeNationalCode(input.blockedBy),
+    caller_id: String(input.callerId || '').replace(/\D+/g, '').slice(0, 32),
+    blacklisted_at: input.blacklistedAt,
+    unblocked_at: input.unblockedAt,
+  }
+  const extension = String(input.extension || '').trim()
+  if (extension) body.extension = extension
+  const callerName = String(input.callerName || '').trim()
+  if (callerName) body.caller_name = callerName.slice(0, 120)
+  const reason = String(input.reason || '').trim()
+  if (reason) body.reason = reason.slice(0, 500)
+  const issabelId = String(input.issabelId || '').trim()
+  if (issabelId && issabelId.toLowerCase() !== 'null') body.issabel_id = issabelId
+  if (typeof input.blockedCalls === 'number' && Number.isFinite(input.blockedCalls)) {
+    body.blocked_calls = Math.max(0, Math.round(input.blockedCalls))
+  }
+  return remoteJsonPost(
+    '/ecrc/api/emdad-phone/blacklist/unblock',
+    withAppVersion(body, input.appVersion)
+  )
+}
+
 function withAppVersion(
   body: Record<string, unknown>,
   appVersion?: string

@@ -4,24 +4,53 @@ import path from 'path'
 import type {
   BlacklistAddInput,
   BlacklistEntry,
+  BlacklistReleaseEntry,
   BlacklistSource,
   BlacklistSyncState,
 } from '../shared/types'
 import { normalizePhoneNumber, phoneNumbersMatch } from '../shared/phone'
-import { postBlacklistEntry, type RemoteApiResponse } from './remoteApi'
+import { postBlacklistEntry, postBlacklistUnblock, type RemoteApiResponse } from './remoteApi'
 import { currentAppVersion, envelopeOk, operatorIdentity } from './operatorMetrics'
 import { addLog } from './sip/transport'
 
 const SOURCES: BlacklistSource[] = ['incoming', 'history', 'manual']
 const SYNC_STATES: BlacklistSyncState[] = ['pending', 'synced', 'failed']
+/** Un-block events are an audit trail, not storage: cap the retry queue. */
+const MAX_RELEASE_LOG = 200
 
 let cache: BlacklistEntry[] | null = null
+let releaseCache: BlacklistReleaseEntry[] | null = null
 let notify: ((entries: BlacklistEntry[]) => void) | null = null
 /** Entries with a logging request in flight — retry must not double-post. */
 const pushInFlight = new Set<string>()
+const releasePushInFlight = new Set<string>()
+let releaseSeq = 0
 
 function blacklistFilePath(): string {
   return path.join(app.getPath('userData'), 'blacklist.json')
+}
+
+function releaseFilePath(): string {
+  return path.join(app.getPath('userData'), 'blacklist-releases.json')
+}
+
+function writeJson(file: string, data: unknown): void {
+  const dir = path.dirname(file)
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true })
+  }
+  const tmp = `${file}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(data), 'utf8')
+  try {
+    fs.renameSync(tmp, file)
+  } catch {
+    fs.copyFileSync(tmp, file)
+    try {
+      fs.unlinkSync(tmp)
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 function isBlacklistEntry(value: unknown): value is BlacklistEntry {
@@ -48,23 +77,7 @@ function readAll(): BlacklistEntry[] {
 }
 
 function writeAll(entries: BlacklistEntry[]): void {
-  const file = blacklistFilePath()
-  const dir = path.dirname(file)
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true })
-  }
-  const tmp = `${file}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(entries), 'utf8')
-  try {
-    fs.renameSync(tmp, file)
-  } catch {
-    fs.copyFileSync(tmp, file)
-    try {
-      fs.unlinkSync(tmp)
-    } catch {
-      /* ignore */
-    }
-  }
+  writeJson(blacklistFilePath(), entries)
 }
 
 function load(): BlacklistEntry[] {
@@ -178,13 +191,19 @@ export function addBlacklistEntry(input: BlacklistAddInput): BlacklistEntry | nu
 }
 
 export function removeBlacklistEntry(id: string): BlacklistEntry[] {
-  const removed = load().filter((entry) => entry.id !== String(id || ''))
+  const key = String(id || '')
+  const current = load()
+  const target = current.find((entry) => entry.id === key)
+  const removed = current.filter((entry) => entry.id !== key)
   persist(removed)
+  if (target) recordRelease(target)
   return removed
 }
 
 export function clearBlacklist(): BlacklistEntry[] {
+  const current = load()
   persist([])
+  if (current.length) void releaseAll(current)
   return cache || []
 }
 
@@ -258,4 +277,147 @@ export async function resyncBlacklistEntry(id: string): Promise<BlacklistEntry |
   if (!entry) return null
   setSyncState(id, 'pending')
   return pushBlacklistEntry(id)
+}
+
+/* -------------------------------------------------------------------------- */
+/* Un-block audit trail                                                       */
+/* -------------------------------------------------------------------------- */
+
+function isBlacklistReleaseEntry(value: unknown): value is BlacklistReleaseEntry {
+  if (!value || typeof value !== 'object') return false
+  const r = value as BlacklistReleaseEntry
+  return (
+    typeof r.id === 'string' &&
+    typeof r.number === 'string' &&
+    typeof r.blacklistedAt === 'number' &&
+    typeof r.releasedAt === 'number' &&
+    SYNC_STATES.includes(r.syncState)
+  )
+}
+
+function readReleases(): BlacklistReleaseEntry[] {
+  try {
+    const raw = fs.readFileSync(releaseFilePath(), 'utf8')
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(isBlacklistReleaseEntry)
+  } catch {
+    return []
+  }
+}
+
+function loadReleases(): BlacklistReleaseEntry[] {
+  if (!releaseCache) releaseCache = readReleases()
+  return releaseCache
+}
+
+function persistReleases(entries: BlacklistReleaseEntry[]): BlacklistReleaseEntry[] {
+  releaseCache = entries
+  writeJson(releaseFilePath(), entries)
+  return releaseCache
+}
+
+function setReleaseSyncState(id: string, state: BlacklistSyncState, error = ''): void {
+  persistReleases(
+    loadReleases().map((item) =>
+      item.id === id ? { ...item, syncState: state, syncError: error } : item
+    )
+  )
+}
+
+/**
+ * Remember who released a number, with the original block key, so the release can
+ * still be logged after the local row is gone. Newest entries first, capped.
+ */
+function recordRelease(entry: BlacklistEntry, autoPush = true): BlacklistReleaseEntry {
+  const who = operatorIdentity()
+  const now = Date.now()
+  const release: BlacklistReleaseEntry = {
+    id: `blr-${now}-${releaseSeq++}`,
+    number: entry.number,
+    rawNumber: entry.rawNumber,
+    name: entry.name,
+    blockedBy: entry.operatorId,
+    unblockedBy: who?.nationalCode || '',
+    extension: who?.extension || entry.extension || '',
+    blacklistedAt: entry.createdAt,
+    blacklistedAtIso: entry.createdAtIso,
+    releasedAt: now,
+    unblockedAtIso: new Date(now).toISOString(),
+    reason: entry.reason,
+    issabelId: entry.issabelId,
+    hitCount: entry.hitCount,
+    blockWasSynced: entry.syncState === 'synced',
+    syncState: 'pending',
+    syncError: '',
+  }
+  persistReleases([release, ...loadReleases()].slice(0, MAX_RELEASE_LOG))
+  addLog(
+    'info',
+    `[blacklist] released caller=${release.number} by=${release.unblockedBy || '(none)'} wasBlockedBy=${release.blockedBy || '(none)'} blockedCalls=${release.hitCount}`
+  )
+  if (autoPush) void pushBlacklistRelease(release.id)
+  return release
+}
+
+/** Clears every blocked number: log one release per number, one request at a time. */
+async function releaseAll(entries: BlacklistEntry[]): Promise<void> {
+  for (const entry of entries) {
+    const release = recordRelease(entry, false)
+    await pushBlacklistRelease(release.id)
+  }
+}
+
+/**
+ * Fire-and-forget logging of one un-block (who, when, which caller id).
+ * Failures only mark the release record; they never affect the local un-block.
+ */
+export async function pushBlacklistRelease(id: string): Promise<BlacklistReleaseEntry | null> {
+  const item = loadReleases().find((release) => release.id === id)
+  if (!item) return null
+  if (releasePushInFlight.has(id)) return item
+
+  releasePushInFlight.add(id)
+  try {
+    const response = await postBlacklistUnblock({
+      unblockedBy: item.unblockedBy,
+      blockedBy: item.blockedBy,
+      callerId: item.number,
+      blacklistedAt: item.blacklistedAtIso,
+      unblockedAt: item.unblockedAtIso,
+      extension: item.extension,
+      callerName: item.name,
+      reason: item.reason,
+      issabelId: item.issabelId,
+      blockedCalls: item.hitCount,
+      appVersion: currentAppVersion(),
+    })
+    if (response.ok && envelopeOk(response.json)) {
+      setReleaseSyncState(id, 'synced')
+      addLog('info', `[blacklist] release logged caller=${item.number}`)
+    } else {
+      const message = responseError(response)
+      setReleaseSyncState(id, 'failed', message)
+      addLog('error', `[blacklist] release logging failed caller=${item.number}: ${message}`)
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    setReleaseSyncState(id, 'failed', message)
+    addLog('error', `[blacklist] release logging crashed caller=${item.number}: ${message}`)
+  } finally {
+    releasePushInFlight.delete(id)
+  }
+  return loadReleases().find((release) => release.id === id) || null
+}
+
+/** Releases recorded while the API was unreachable — retried once per app start. */
+export async function flushPendingBlacklistReleases(): Promise<number> {
+  const pending = loadReleases().filter((release) => release.syncState !== 'synced')
+  for (const release of pending) {
+    await pushBlacklistRelease(release.id)
+  }
+  if (pending.length) {
+    addLog('info', `[blacklist] retried ${pending.length} pending release log(s)`)
+  }
+  return pending.length
 }
