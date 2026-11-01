@@ -1,6 +1,6 @@
 {
   "name": "emdadphone",
-  "version": "1.0.30",
+  "version": "1.0.31",
   "description": "Modern SIP Softphone",
   "main": "./out/main/index.js",
   "author": "EmdadPhone",
