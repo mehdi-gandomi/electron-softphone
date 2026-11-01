@@ -1,0 +1,7 @@
+{
+  "markdown.preview.stylesheets": [
+    "${workspaceFolder}/markdown-rtl.css"
+  ],
+  "markdown.preview.fontFamily": "Vazirmatn, 'Segoe UI', Tahoma, sans-serif",
+  "files.encoding": "utf8"
+}

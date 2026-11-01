@@ -635,6 +635,7 @@ function AudioTab({
         {previewMsg && <p className="text-[11px] text-text-muted mt-2">{previewMsg}</p>}
       </Section>
 
+      {/* NOTE: بخش ثبت تماس موقتاً غیرفعال شده است — به کاربر نمایش داده نمی‌شود
       <Section title={t('settings.audio.recordingSection')}>
         <p className="text-[11px] text-text-muted mb-3">
           {t('settings.audio.recordingHelp')}
@@ -689,6 +690,7 @@ function AudioTab({
         </div>
         )}
       </Section>
+      */}
     </div>
   )
 }

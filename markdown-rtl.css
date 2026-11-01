@@ -1,0 +1,48 @@
+/* markdown-rtl.css -- RTL preview for Persian Markdown (VS Code / Qoder preview) */
+body {
+  direction: rtl;
+  text-align: right;
+  unicode-bidi: plaintext;
+  font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif;
+}
+
+h1, h2, h3, h4, h5, h6, p, li, dd, dt, blockquote,
+th, td, figcaption {
+  unicode-bidi: plaintext;
+  text-align: right;
+}
+
+/* Code must stay left-to-right so Windows paths / commands don't scramble */
+code, pre, kbd, samp, var {
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: embed;
+  font-family: "Cascadia Mono", Consolas, "Courier New", monospace;
+}
+
+pre {
+  /* keep code blocks visually separated from RTL prose */
+  border-inline-start: 3px solid rgba(128, 128, 128, .35);
+  padding-inline-start: 12px;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th, td {
+  padding: 6px 10px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  vertical-align: top;
+}
+
+/* Numbers/identifiers inside table cells: keep as isolated LTR runs */
+td code, th code {
+  white-space: nowrap;
+}
+
+a {
+  unicode-bidi: embed;
+  direction: ltr;
+}

@@ -109,6 +109,7 @@ export function CallHistory() {
       <div className="flex items-center justify-between gap-2 mb-4">
         <h1 className="text-lg font-semibold text-text">{t('history.title')}</h1>
         <div className="flex items-center gap-2 flex-shrink-0">
+          {/* NOTE: دکمه پوشه ضبط موقتاً غیرفعال شده است
           {developerUnlocked && (
           <button
             type="button"
@@ -118,6 +119,7 @@ export function CallHistory() {
             {t('history.openRecordings')}
           </button>
           )}
+          */}
           {records.length > 0 && (
             <button onClick={clearAll} className="text-xs text-text-muted hover:text-error transition-colors">
               {t('history.clearAll')}
@@ -189,13 +191,16 @@ export function CallHistory() {
                       {t('history.busyBadge')}
                     </span>
                   )}
+                  {/* NOTE: نشان و دکمه‌های ضبط تماس موقتاً غیرفعال شده‌اند — به کاربر نمایش داده نمی‌شوند
                   {record.recordingPath && (
                     <span className="px-1.5 py-0.5 rounded-full bg-accent/15 text-accent text-[9px] font-bold flex-shrink-0">
                       {t('history.recording')}
                     </span>
                   )}
+                  */}
                 </div>
                 <p className="text-xs text-text-secondary font-mono truncate" dir="ltr">{record.number}</p>
+                {/* NOTE: بخش پخش ضبط تماس موقتاً غیرفعال شده است
                 {record.recordingPath && (
                   <div className="flex items-center gap-2 mt-1.5">
                     <button
@@ -216,6 +221,7 @@ export function CallHistory() {
                     )}
                   </div>
                 )}
+                */}
               </div>
               <div className="text-end flex-shrink-0">
                 <p className="text-xs text-text-muted">{formatDate(record.timestamp)}</p>

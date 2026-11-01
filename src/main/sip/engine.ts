@@ -1199,7 +1199,8 @@ export class SipEngine extends EventEmitter {
         call.localRtpPort = bound
       }
       this.mediaSessions.set(callId, session)
-      this.maybeStartRecording(callId, call)
+      // NOTE: قابلیت ثبت تماس موقتاً غیرفعال شده است
+      // this.maybeStartRecording(callId, call)
       addLog('info', `RTP started ${this.localIp}:${call.localRtpPort} ↔ ${call.remoteRtpAddress}:${call.remoteRtpPort} (${codec})`)
     } catch (err: any) {
       addLog('error', `RTP bind failed on ${this.localIp}:${call.localRtpPort}: ${err.message}`)
