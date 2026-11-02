@@ -12,6 +12,8 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
 
+// Key keeps its VoxPhone-era name: released builds only read this one, and it is
+// the same localStorage store the previous version wrote.
 const STORAGE_KEY = 'voxphone-theme'
 
 function getInitialTheme(): Theme {

@@ -5,6 +5,11 @@ import { useI18n } from '../../lib/i18n'
 import type { Contact } from '../../../shared/types'
 import { randomId } from '../../lib/utils'
 
+// The localStorage key keeps its VoxPhone-era name on purpose: released builds
+// only read that one, so renaming it would fork the contact list between versions
+// on a reinstall. Only display/wire labels were rebranded.
+const CONTACTS_STORAGE_KEY = 'voxphone-contacts'
+
 export function ContactList() {
   const { t } = useI18n()
   const { contacts, searchQuery, setSearchQuery, getFilteredContacts, addContact, removeContact, setContacts } = useContactStore()
@@ -14,7 +19,7 @@ export function ContactList() {
 
   useEffect(() => {
     // Load contacts from localStorage
-    const saved = localStorage.getItem('voxphone-contacts')
+    const saved = localStorage.getItem(CONTACTS_STORAGE_KEY)
     if (saved) {
       try {
         setContacts(JSON.parse(saved))
@@ -28,11 +33,11 @@ export function ContactList() {
       const updated = { ...editingContact, ...data, updatedAt: now }
       const newContacts = contacts.map(c => c.id === editingContact.id ? updated : c)
       setContacts(newContacts)
-      localStorage.setItem('voxphone-contacts', JSON.stringify(newContacts))
+      localStorage.setItem(CONTACTS_STORAGE_KEY, JSON.stringify(newContacts))
     } else {
       const newContact: Contact = { ...data, id: randomId(), createdAt: now, updatedAt: now }
       addContact(newContact)
-      localStorage.setItem('voxphone-contacts', JSON.stringify([...contacts, newContact]))
+      localStorage.setItem(CONTACTS_STORAGE_KEY, JSON.stringify([...contacts, newContact]))
     }
     setShowForm(false)
     setEditingContact(null)
@@ -41,7 +46,7 @@ export function ContactList() {
   const handleDelete = (id: string) => {
     const newContacts = contacts.filter(c => c.id !== id)
     setContacts(newContacts)
-    localStorage.setItem('voxphone-contacts', JSON.stringify(newContacts))
+    localStorage.setItem(CONTACTS_STORAGE_KEY, JSON.stringify(newContacts))
   }
 
   const handleCall = (number: string) => {

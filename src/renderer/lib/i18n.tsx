@@ -328,6 +328,7 @@ const fa: Dict = {
   'history.dialed': 'گرفته‌شده',
   'history.received': 'دریافتی',
   'history.empty': 'هنوز تماسی ثبت نشده است',
+  'history.unknown': 'ناشناس',
   'history.missedBadge': 'بی‌پاسخ',
   'history.busyBadge': 'مشغول',
 
@@ -967,6 +968,7 @@ const en: Dict = {
   'history.dialed': 'Dialed',
   'history.received': 'Received',
   'history.empty': 'No calls recorded yet',
+  'history.unknown': 'ناشناس',
   'history.missedBadge': 'Missed',
   'history.busyBadge': 'Busy',
 

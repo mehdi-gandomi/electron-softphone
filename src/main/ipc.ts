@@ -833,6 +833,7 @@ function setupSipCallbacks(engine: SipEngine, win: BrowserWindow) {
       callId: callInfo.callId || callInfo.id,
       issabelId: callInfo.issabelId,
       mobile: callInfo.remoteNumber,
+      direction: callInfo.direction,
     })
   })
 
@@ -849,6 +850,7 @@ function setupSipCallbacks(engine: SipEngine, win: BrowserWindow) {
             callId: call.callId || call.id,
             issabelId: call.issabelId,
             mobile: call.remoteNumber,
+            direction: call.direction,
           })
         }
       }

@@ -167,6 +167,8 @@ export function buildSdp(
   direction: 'sendrecv' | 'sendonly' | 'recvonly' | 'inactive' = 'sendrecv'
 ): string {
   const sid = sessionId || Math.floor(Date.now() / 1000)
+  // SDP origin/session names stay as they shipped: they go out on the wire to the
+  // PBX, so a mixed fleet of old and new builds should not start looking different.
   const lines = [
     'v=0',
     `o=voxphone ${sid} ${sid} IN IP4 ${localIp}`,

@@ -35,6 +35,12 @@ export function setSocketEndCallHandler(handler: (payload?: EndCallPayload) => P
   endCallHandler = handler
 }
 
+// Both names keep their VoxPhone-era value. The passphrase is baked into the
+// `localhost.pfx` already sitting in userData/socket-tls on every operator PC, so
+// changing it would make the existing local certificate unreadable and break the
+// 112 screen-pop HTTPS socket until a new cert is generated and re-trusted. The
+// friendly name stays too, so a machine shows the same label in certlm.msc no
+// matter which build created its certificate.
 const TLS_PASSPHRASE = 'voxphone-local-socket'
 const TLS_FRIENDLY_NAME = 'VoxPhone Local Socket'
 

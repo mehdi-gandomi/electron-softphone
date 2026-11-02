@@ -1,9 +1,11 @@
 import { useSipStore } from '../../stores/sipStore'
 import { useCallStore } from '../../stores/callStore'
+import { useUpdater } from '../../lib/useUpdater'
 
 export function StatusBar() {
   const sipStatus = useSipStore((s) => s.status)
   const errorMessage = useSipStore((s) => s.errorMessage)
+  const { status: updaterStatus } = useUpdater()
   const calls = useCallStore((s) => s.calls)
   const activeCalls = Array.from(calls.values()).filter(
     (c) => c.state === 'active' || c.state === 'holding' || c.state === 'outgoing' || c.state === 'ringing'
@@ -36,8 +38,8 @@ export function StatusBar() {
           </span>
         )}
       </div>
-      <div className="text-text-muted flex-shrink-0">
-        VoxPhone v1.0
+      <div className="text-text-muted flex-shrink-0" dir="ltr">
+        EmdadPhone{updaterStatus.currentVersion ? ` v${updaterStatus.currentVersion}` : ''}
       </div>
     </div>
   )

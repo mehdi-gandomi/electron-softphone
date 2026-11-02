@@ -11,7 +11,7 @@ import { hasNewerRelease, useUpdater } from '../../lib/useUpdater'
 
 type SettingsTab = 'account' | 'audio' | 'advanced' | 'api' | 'update' | 'debug'
 
-const DEV_UNLOCK_SESSION_KEY = 'voxphone-dev-unlocked'
+const DEV_UNLOCK_SESSION_KEY = 'emdadphone-dev-unlocked'
 
 export function Settings() {
   const { t, locale, setLocale } = useI18n()

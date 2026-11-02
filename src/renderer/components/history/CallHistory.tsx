@@ -28,6 +28,8 @@ export function CallHistory() {
   }
 
   const handleCall = (number: string) => {
+    // تماس‌های ناشناس (بدون شماره) قابل بازنگویی نیستند
+    if (!number.trim()) return
     window.api.sip.makeCall(number)
   }
 
@@ -168,10 +170,16 @@ export function CallHistory() {
             <p className="text-sm">{t('history.empty')}</p>
           </div>
         ) : (
-          filtered.map((record) => (
+          filtered.map((record) => {
+            const isUnknown = !record.number.trim()
+            return (
             <div
               key={record.id}
-              className="flex items-center gap-3 p-3 rounded-xl hover:bg-bg-surface border border-transparent hover:border-border transition-all duration-150 group cursor-pointer"
+              className={`flex items-center gap-3 p-3 rounded-xl border border-transparent transition-all duration-150 group ${
+                isUnknown
+                  ? 'hover:bg-bg-surface'
+                  : 'hover:bg-bg-surface hover:border-border cursor-pointer'
+              }`}
               onClick={() => handleCall(record.number)}
             >
               <div className="flex-shrink-0">
@@ -179,7 +187,9 @@ export function CallHistory() {
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium text-text truncate">{record.name || record.number}</span>
+                  <span className="text-sm font-medium text-text truncate">
+                    {record.name || record.number || t('history.unknown')}
+                  </span>
                   <span className="text-text-muted">{directionIcon(record.direction)}</span>
                   {record.result === 'missed' && (
                     <span className="px-1.5 py-0.5 rounded-full bg-error/15 text-error text-[9px] font-bold flex-shrink-0">
@@ -199,7 +209,11 @@ export function CallHistory() {
                   )}
                   */}
                 </div>
-                <p className="text-xs text-text-secondary font-mono truncate" dir="ltr">{record.number}</p>
+                {isUnknown ? (
+                  <p className="text-xs text-text-muted truncate">{t('history.unknown')}</p>
+                ) : (
+                  <p className="text-xs text-text-secondary font-mono truncate" dir="ltr">{record.number}</p>
+                )}
                 {/* NOTE: بخش پخش ضبط تماس موقتاً غیرفعال شده است
                 {record.recordingPath && (
                   <div className="flex items-center gap-2 mt-1.5">
@@ -230,7 +244,8 @@ export function CallHistory() {
                 )}
               </div>
             </div>
-          ))
+            )
+          })
         )}
       </div>
     </div>

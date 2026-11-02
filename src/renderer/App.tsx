@@ -86,7 +86,8 @@ function recordCallHistory(payload: CallEndedPayload, existing?: CallInfo | null
     issabelId: payload.issabelId || existing?.issabelId,
   }
 
-  if (!record.number) return
+  // گزارش تاریخچه کامل: تماس بدون شماره تماس‌گیرنده هم ثبت می‌شود
+  // (number خالی می‌ماند و UI با برچسب «ناشناس» نمایش می‌دهد).
   useHistoryStore.getState().addRecord(record)
 }
 
@@ -217,7 +218,7 @@ function AppContent() {
       })
     }
     try {
-      sessionStorage.removeItem('voxphone-dev-unlocked')
+      sessionStorage.removeItem('emdadphone-dev-unlocked')
     } catch {
       /* ignore */
     }

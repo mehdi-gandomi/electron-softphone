@@ -5,6 +5,11 @@ import type { AppSettings, ProxyScheme, ProxySettings, SipAccount } from '../sha
 import { getBuildIntegrationDefaults } from '../shared/buildConfig'
 import { decryptUtf8, encryptUtf8 } from './secretBox'
 
+// File names keep their VoxPhone-era spelling on purpose. They are the single
+// source of truth for accounts/settings, and every released build only knows
+// these names: renaming them would leave a stale copy behind and a reinstall of
+// an older setup exe (or a settings change made there) would then be silently
+// ignored on the next upgrade. Only display/wire labels were rebranded.
 const PLAIN_FILE = 'voxphone-settings.json'
 const ENC_FILE = 'voxphone-settings.enc'
 

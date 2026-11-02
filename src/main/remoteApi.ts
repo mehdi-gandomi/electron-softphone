@@ -223,7 +223,7 @@ export function postCallStatsAppVersion(input: {
 export function postCallEvent(input: {
   nationalCode: string
   extension?: string
-  event: 'incoming' | 'answered' | 'unanswered' | 'rejected'
+  event: 'incoming' | 'answered' | 'unanswered' | 'rejected' | 'outgoing'
   callId: string
   issabelId?: string
   mobile?: string

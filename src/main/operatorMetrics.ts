@@ -30,8 +30,8 @@ export function operatorIdentity(): { nationalCode: string; extension?: string }
 }
 
 export async function reportCallEvent(
-  event: 'incoming' | 'answered' | 'unanswered' | 'rejected',
-  call: { callId?: string; issabelId?: string; mobile?: string; durationSeconds?: number }
+  event: 'incoming' | 'answered' | 'unanswered' | 'rejected' | 'outgoing',
+  call: { callId?: string; issabelId?: string; mobile?: string; durationSeconds?: number; direction?: string }
 ): Promise<void> {
   const who = operatorIdentity()
   const callId = String(call.callId || '').trim()
@@ -43,7 +43,8 @@ export async function reportCallEvent(
       event,
       callId,
       issabelId: call.issabelId,
-      mobile: call.mobile,
+      // گزارش کامل: شماره هرگز خالی نرود تا ردیف پنل «مجهول/ناقص» نشود
+      mobile: call.mobile || 'Unknown',
       durationSeconds: call.durationSeconds,
     })
   } catch {
@@ -60,13 +61,26 @@ export async function reportEndedCall(data: {
   remoteNumber?: string
   duration?: number
 }): Promise<void> {
-  if (data.direction !== 'inbound') return
   const call = {
     callId: data.callId,
     issabelId: data.issabelId,
     mobile: data.remoteNumber,
+    direction: data.direction,
     durationSeconds: Number.isFinite(data.duration) ? Math.max(0, Number(data.duration)) : undefined,
   }
+
+  // تماس‌های خروجی هم کامل گزارش شوند (رویداد اختصاصی outgoing).
+  if (data.direction === 'outbound') {
+    if (data.result === 'answered') {
+      await reportCallEvent('outgoing', call)
+    } else if (data.result === 'busy' || data.result === 'rejected') {
+      await reportCallEvent('rejected', call)
+    } else {
+      await reportCallEvent('unanswered', call)
+    }
+    return
+  }
+
   if (data.silent && data.result === 'rejected') {
     await reportCallEvent('incoming', { ...call, durationSeconds: undefined })
     await reportCallEvent('rejected', call)

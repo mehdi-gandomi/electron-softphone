@@ -99,8 +99,8 @@ else {
 
   if ($KillProcesses) {
     Add-Section 'Killing stale processes'
-    Get-Process -Name 'EmdadPhone' -ErrorAction SilentlyContinue | ForEach-Object {
-      Add-Line ('stopping PID ' + $_.Id)
+    Get-Process -Name 'EmdadPhone', 'VoxPhone', 'voxphone' -ErrorAction SilentlyContinue | ForEach-Object {
+      Add-Line ('stopping PID ' + $_.Id + ' (' + $_.ProcessName + ')')
       Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
     }
     Start-Sleep -Milliseconds 800
@@ -119,18 +119,49 @@ else {
 
   # ---------------------------------------------------------------- Processes
   Add-Section 'Running processes'
-  $procs = Get-Process -Name 'EmdadPhone' -ErrorAction SilentlyContinue
-  if (-not $procs) { Add-Line 'none (a stuck background instance would block startup via the single-instance lock)' }
-  else { Write-Object ($procs | Select-Object Id, StartTime, Responding, @{n = 'MainWindowTitle'; e = { $_.MainWindowTitle } }, WorkingSet) }
+  # Task Manager shows the exe FileDescription ("EmdadPhone", older builds showed
+  # "Modern SIP Softphone"), and pre-rename builds shipped as VoxPhone.exe. A
+  # legacy-named binary that is still alive holds the same single-instance lock as
+  # long as it uses the same %APPDATA% folder, which is the classic "nothing happens".
+  $procs = Get-Process -Name 'EmdadPhone', 'VoxPhone', 'voxphone' -ErrorAction SilentlyContinue
+  $wmi = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^(EmdadPhone|VoxPhone|voxphone)\.exe$' }
+  if (-not $procs -and -not $wmi) {
+    Add-Line 'none (a stuck background instance would block startup via the single-instance lock)'
+  }
+  if ($procs) {
+    Write-Object ($procs | Select-Object Id, StartTime, Responding, @{n = 'MainWindowTitle'; e = { $_.MainWindowTitle } }, WorkingSet)
+  }
+  if ($wmi) {
+    Add-Line 'processes by WMI (name / path / version):'
+    foreach ($p in $wmi) {
+      $ver = ''
+      try { $ver = (Get-Item $p.ExecutablePath -ErrorAction Stop).VersionInfo.ProductVersion } catch { $ver = '?' }
+      Add-Line ('  pid ' + $p.ProcessId + '  ' + $p.Name + '  v' + $ver + '  ' + $p.ExecutablePath)
+      if ($p.Name -notmatch '^EmdadPhone') {
+        Add-Line ('    !! legacy binary name still running - kill it, it can block the current app')
+      }
+    }
+  }
 
   # ---------------------------------------------------------------- userData
   Add-Section 'User data (%APPDATA%\emdadphone)'
   $ud = Join-Path $env:APPDATA 'emdadphone'
   if (Test-Path $ud) {
     Write-Object (Get-ChildItem $ud | Select-Object Name, Length, LastWriteTime)
+    # voxphone-settings.enc is the store every released build uses; a second
+    # *-settings.enc next to it means the settings got forked between versions.
     $enc = Join-Path $ud 'voxphone-settings.enc'
+    $encOther = Join-Path $ud 'emdadphone-settings.enc'
     if (Test-Path $enc) { Add-Line ('settings blob: ' + (Get-Item $enc).Length + ' bytes') }
-    else { Add-Line 'settings blob: missing (first run or wiped)' }
+    else { Add-Line 'settings blob: missing (first run or wiped)'
+      if (Test-Path $encOther) { Add-Line ('  !! only ' + (Get-Item $encOther).Name + ' present - wrong store for this build') }
+    }
+    if ((Test-Path $enc) -and (Test-Path $encOther)) {
+      Add-Line ('  !! two settings blobs present - newer edits may be in the other file: ' + (Get-Item $encOther).LastWriteTime)
+    }
+    $plainLegacy = Join-Path $ud 'voxphone-settings.json'
+    if (Test-Path $plainLegacy) { Add-Line ('plaintext settings still present: ' + (Get-Item $plainLegacy).Length + ' bytes') }
     $logDir = Join-Path $ud 'logs'
     if (Test-Path $logDir) {
       Add-Line 'latest log files (app logs are encrypted on disk):'
@@ -198,7 +229,7 @@ else {
 # ---------------------------------------------------------------- Output
 Add-Section 'What to look at'
 Add-Line '1. "EmdadPhone.exe is NOT installed"  -> update never completed: run emdadphone-<ver>-setup.exe as the user, not as admin.'
-Add-Line '2. "processes alive but NO window"     -> zombie instance holds the single-instance lock: -KillProcesses -Relaunch.'
+Add-Line '2. "processes alive but NO window"     -> zombie instance holds the single-instance lock: -KillProcesses -Relaunch (also kills a leftover VoxPhone.exe).'
 Add-Line '3. "mfplat.dll present: False"         -> Windows N edition: install the Media Feature Pack (Settings -> Optional features).'
 Add-Line '4. "app.asar / dll MISSING"            -> half-written install or AV quarantine: reinstall the setup exe.'
 Add-Line '5. Event Log "Application Error / 1000" -> module name in that record says whether it is a native crash (ffmpeg, d3dcompiler, nvidia).'
