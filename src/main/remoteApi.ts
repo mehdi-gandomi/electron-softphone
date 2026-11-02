@@ -1,5 +1,6 @@
 import { net } from 'electron'
 import { normalizeNationalCode } from '../shared/nationalCode'
+import type { HangupBy } from '../shared/types'
 import { addLog } from './sip/transport'
 
 export type RemoteApiResponse = {
@@ -228,6 +229,7 @@ export function postCallEvent(input: {
   issabelId?: string
   mobile?: string
   durationSeconds?: number
+  hangupBy?: HangupBy
 }): Promise<RemoteApiResponse> {
   const body: Record<string, unknown> = {
     national_code: normalizeNationalCode(input.nationalCode),
@@ -242,6 +244,9 @@ export function postCallEvent(input: {
   if (typeof input.durationSeconds === 'number' && Number.isFinite(input.durationSeconds)) {
     body.duration_seconds = Math.max(0, Math.round(input.durationSeconds))
   }
+  // Omit entirely when unknown — the backend treats a missing key as "no report".
+  const hangupBy = String(input.hangupBy || '').trim()
+  if (hangupBy && hangupBy !== 'unknown') body.hangup_by = hangupBy
   return remoteJsonPost('/ecrc/api/emdad-phone/call-events', body)
 }
 

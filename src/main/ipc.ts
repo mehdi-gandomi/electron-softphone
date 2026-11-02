@@ -926,6 +926,11 @@ async function sendWebhookForEvent(event: string, call: CallInfo) {
     timestamp: new Date().toISOString(),
   }
 
+  // Only ended calls carry an attribution; ringing/answered must not send one.
+  if (event === 'call_ended') {
+    payload.hangup_by = call.hangupBy || 'unknown'
+  }
+
   // Auto-fill fields
   for (const field of api.autoFillFields) {
     if (field.source === 'custom') {
@@ -1093,6 +1098,8 @@ function hangupMockCall(callId: string): boolean {
 
   call.state = 'ended'
   call.endTime = Date.now()
+  // Mock/test teardown is operator-initiated (the app/form pressed END).
+  call.hangupBy = 'operator'
   if (call.answerTime > 0) {
     call.duration = Math.max(0, Math.floor((call.endTime - call.answerTime) / 1000))
   }

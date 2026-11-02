@@ -25,7 +25,7 @@ import { AudioSession } from '../rtp/session'
 import { getSettings } from '../store'
 import { isNumberBlacklisted, recordBlacklistHit } from '../blacklist'
 import { CallRecorder } from '../recording'
-import type { SipAccount, CallInfo, CallFailReason, CallResult, Codec } from '../../shared/types'
+import type { SipAccount, CallInfo, CallFailReason, CallResult, Codec, HangupBy } from '../../shared/types'
 
 const CODEC_MAP: Record<string, { id: number; clockRate: number; channels?: number }> = {
   PCMU: { id: 0, clockRate: 8000 },
@@ -755,6 +755,9 @@ export class SipEngine extends EventEmitter {
     const ctx = this.callInviteCtx.get(callId)
     const inbound = this.inboundDialog.get(callId)
 
+    // Operator pressed END in the app / form "پایان تماس" (incl. reject-before-answer).
+    this.markHangupBy(call, 'operator')
+
     addLog('info', `Hangup call ${callId} (state=${call.state})`)
     this.logCall('HANGUP_LOCAL', callId, {
       hungBy: 'softphone',
@@ -1016,10 +1019,27 @@ export class SipEngine extends EventEmitter {
     })
   }
 
+  /**
+   * Guarded writer for the hangup attribution. The first real (non-'unknown')
+   * classification wins; 'unknown' can still be upgraded later, but a known
+   * value is never overwritten.
+   */
+  private markHangupBy(call: CallInfo, value: HangupBy): void {
+    if (!call) return
+    if (call.hangupBy && call.hangupBy !== 'unknown' && value === 'unknown') return
+    if (call.hangupBy && call.hangupBy !== 'unknown') return
+    call.hangupBy = value
+  }
+
   private emitCallEnded(callId: string, forcedResult?: CallResult, options?: { silent?: boolean }) {
     const call = this.activeCalls.get(callId)
     if (!call) {
-      this.emit('call-ended', { callId, duration: 0, silent: Boolean(options?.silent) })
+      this.emit('call-ended', {
+        callId,
+        duration: 0,
+        hangupBy: 'unknown',
+        silent: Boolean(options?.silent),
+      })
       return
     }
 
@@ -1052,6 +1072,7 @@ export class SipEngine extends EventEmitter {
       issabelId: call.issabelId,
       timestamp: call.startTime,
       recordingPath,
+      hangupBy: call.hangupBy ?? 'unknown',
       silent,
     })
 
@@ -1389,6 +1410,8 @@ export class SipEngine extends EventEmitter {
     this.emit('transfer-status', { callId, status: 'complete', message: reason })
     const call = this.activeCalls.get(callId)
     if (call && call.state !== 'ended') {
+      // Transfer hand-off ends our leg — system-initiated, not the operator.
+      this.markHangupBy(call, 'system')
       await this.hangupCall(callId)
     }
   }
@@ -1733,6 +1756,7 @@ export class SipEngine extends EventEmitter {
       this.logCall('BLACKLIST', callId, { caller: remoteUser, uniqueid: issabelId })
       await this.transport.send(decline, rinfo.address, rinfo.port)
       recordBlacklistHit(remoteUser, callId)
+      this.markHangupBy(callInfo, 'system')
       this.emitCallEnded(callId, 'rejected', { silent: true })
       return
     }
@@ -1759,6 +1783,7 @@ export class SipEngine extends EventEmitter {
       setTimeout(() => this.declinedInvites.delete(callId), 40000)
       addLog('info', `DND: sending 486 Busy Here to ${rinfo.address}:${rinfo.port}`)
       await this.transport.send(busy, rinfo.address, rinfo.port)
+      this.markHangupBy(callInfo, 'system')
       this.emitCallEnded(callId, 'rejected', { silent: true })
       return
     }
@@ -1867,11 +1892,11 @@ export class SipEngine extends EventEmitter {
       this.clearPendingTransfer(callId)
       this.emit('transfer-status', { callId, status: 'complete', message: 'Remote hung up after transfer' })
     }
-    this.terminateCallLocally(callId, 'Remote party hung up')
+    this.terminateCallLocally(callId, 'Remote party hung up', 'caller')
   }
 
   /** Tear down local call state (media, maps, UI events) without sending SIP. */
-  private terminateCallLocally(callId: string, reason?: string) {
+  private terminateCallLocally(callId: string, reason?: string, hangupBy: HangupBy = 'unknown') {
     this.clearPendingTransfer(callId)
     const call = this.activeCalls.get(callId)
     if (!call || call.state === 'ended') {
@@ -1883,6 +1908,10 @@ export class SipEngine extends EventEmitter {
       this.inboundInvites.delete(callId)
       return
     }
+
+    // Explicit attribution replaces the old reason-text guess; the local log keeps
+    // its previous 'issabel'/'local' wording so existing log readers are unaffected.
+    this.markHangupBy(call, hangupBy)
 
     if (reason) addLog('info', `Ending call ${callId}: ${reason}`)
     this.stopOkRetransmit(callId)
@@ -1902,7 +1931,7 @@ export class SipEngine extends EventEmitter {
     }
 
     this.logCall('END', callId, {
-      hungBy: reason?.startsWith('Remote') ? 'issabel' : 'local',
+      hungBy: hangupBy === 'caller' ? 'issabel' : 'local',
       result,
       durationSec: call.duration,
       why: reason || '',
@@ -1926,7 +1955,7 @@ export class SipEngine extends EventEmitter {
     }
 
     if (call && call.state !== 'active' && call.state !== 'holding') {
-      this.terminateCallLocally(callId!, 'Remote cancelled')
+      this.terminateCallLocally(callId!, 'Remote cancelled', 'caller')
     } else if (call) {
       addLog('info', `Ignoring CANCEL for already-answered call ${callId} (state=${call.state})`)
     }
@@ -2501,6 +2530,8 @@ export class SipEngine extends EventEmitter {
         : call.direction === 'inbound'
           ? 'missed'
           : 'no-answer'
+    // Network/auth/media failure with no BYE seen — do not blame the operator.
+    this.markHangupBy(call, 'unknown')
     this.emitCallEnded(callId, result)
   }
 

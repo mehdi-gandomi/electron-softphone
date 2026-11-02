@@ -87,6 +87,8 @@ export interface CallInfo {
   toTag: string
   /** Set when the PBX rejects the call (busy, declined, …) so the UI can explain it. */
   endReason?: CallFailReason
+  /** Who ended the call: operator (app END), caller (remote BYE/CANCEL), system (transfer/DND), unknown. */
+  hangupBy?: HangupBy
 }
 
 // --- Contact ---
@@ -105,6 +107,9 @@ export interface Contact {
 // --- Call History ---
 export type CallDirection = 'inbound' | 'outbound'
 export type CallResult = 'answered' | 'missed' | 'rejected' | 'no-answer' | 'busy'
+
+/** Who ended the call. Canonical values the backend stores; anything else is normalized. */
+export type HangupBy = 'operator' | 'caller' | 'system' | 'unknown'
 
 /** Why an outbound attempt ended before a normal conversation. */
 export type CallFailReason = 'busy' | 'declined' | 'unavailable' | 'failed'
@@ -454,6 +459,7 @@ export interface IpcMessages {
     timestamp?: number
     recordingPath?: string
     issabelId?: string
+    hangupBy?: HangupBy
   }
   'sip:dtmf-sent': { callId: string; digit: string }
   'sip:audio-device-changed': { devices: AudioDevice[] }

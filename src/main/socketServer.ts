@@ -681,6 +681,11 @@ function buildCallPayload(event: string, call: CallInfo, extra?: Record<string, 
     call_time_info: tehranAt,
     answered: tehranAt,
     answered_at: tehranAt,
+    // hangup_by is only meaningful once a call has ended (or in a nuisance report);
+    // never attribute an attribution to a ringing/answered call.
+    ...(event === 'call_ended' || event === 'nuisance_report'
+      ? { hangup_by: call.hangupBy || 'unknown' }
+      : {}),
     ...(extra || {}),
   }
 }

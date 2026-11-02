@@ -1,5 +1,6 @@
 import { app } from 'electron'
 import { normalizeNationalCode } from '../shared/nationalCode'
+import type { HangupBy } from '../shared/types'
 import {
   getCallStats,
   postCallEvent,
@@ -31,7 +32,14 @@ export function operatorIdentity(): { nationalCode: string; extension?: string }
 
 export async function reportCallEvent(
   event: 'incoming' | 'answered' | 'unanswered' | 'rejected' | 'outgoing',
-  call: { callId?: string; issabelId?: string; mobile?: string; durationSeconds?: number; direction?: string }
+  call: {
+    callId?: string
+    issabelId?: string
+    mobile?: string
+    durationSeconds?: number
+    direction?: string
+    hangupBy?: HangupBy
+  }
 ): Promise<void> {
   const who = operatorIdentity()
   const callId = String(call.callId || '').trim()
@@ -46,6 +54,7 @@ export async function reportCallEvent(
       // گزارش کامل: شماره هرگز خالی نرود تا ردیف پنل «مجهول/ناقص» نشود
       mobile: call.mobile || 'Unknown',
       durationSeconds: call.durationSeconds,
+      hangupBy: call.hangupBy,
     })
   } catch {
     // Call metrics must not affect the live call.
@@ -60,12 +69,14 @@ export async function reportEndedCall(data: {
   issabelId?: string
   remoteNumber?: string
   duration?: number
+  hangupBy?: HangupBy
 }): Promise<void> {
   const call = {
     callId: data.callId,
     issabelId: data.issabelId,
     mobile: data.remoteNumber,
     direction: data.direction,
+    hangupBy: data.hangupBy,
     durationSeconds: Number.isFinite(data.duration) ? Math.max(0, Number(data.duration)) : undefined,
   }
 
