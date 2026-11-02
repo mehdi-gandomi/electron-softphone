@@ -8,20 +8,64 @@ import { syncOperatorAppVersion } from './operatorMetrics'
 import { stopSocketServer } from './socketServer'
 import { applyProxySettings } from './proxy'
 import { addLog } from './sip/transport'
+import { bootTrace, bootTraceError, bootTraceFatal } from './bootTrace'
 
 let mainWindow: BrowserWindow | null = null
+
+/**
+ * A window that never reaches ready-to-show is the "nothing happens" case.
+ * Two stages on purpose: a slow PC (AV scan, cold disk, dev server) is allowed
+ * to take the full first window before anything alarming is reported.
+ */
+const BOOT_WINDOW_SLOW_MS = 20_000
+const BOOT_WINDOW_STUCK_MS = 60_000
+let bootWindowShown = false
+let bootWatchdogSlow: NodeJS.Timeout | null = null
+let bootWatchdogStuck: NodeJS.Timeout | null = null
+
+function clearBootWatchdogs(): void {
+  if (bootWatchdogSlow) {
+    clearTimeout(bootWatchdogSlow)
+    bootWatchdogSlow = null
+  }
+  if (bootWatchdogStuck) {
+    clearTimeout(bootWatchdogStuck)
+    bootWatchdogStuck = null
+  }
+}
 
 // Match electron-builder appId so Windows treats shortcut + running app as one
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.emdadphone.app')
 }
 
+// Registered before anything else can fail, and outside app.whenReady(), so a
+// throw during module init or store migration still lands in the boot trail.
+process.on('uncaughtException', (err) => {
+  bootTraceError('uncaughtException', err)
+  console.error('Uncaught exception (kept alive):', err)
+})
+process.on('unhandledRejection', (err) => {
+  bootTraceError('unhandledRejection', err)
+  console.error('Unhandled rejection (kept alive):', err)
+})
+
+bootTrace('process-start')
+
 function showExistingWindow() {
   const win =
     mainWindow && !mainWindow.isDestroyed()
       ? mainWindow
       : BrowserWindow.getAllWindows().find((w) => !w.isDestroyed()) || null
-  if (!win) return
+  if (!win) {
+    // The lock holder is alive but has no window (stuck boot) — this click is
+    // silently swallowed from the user's point of view, so record it.
+    bootTraceError(
+      'second-instance-without-window',
+      new Error('another EmdadPhone process holds the single-instance lock but shows no window')
+    )
+    return
+  }
   if (win.isMinimized()) win.restore()
   win.show()
   win.setSkipTaskbar(false)
@@ -36,16 +80,20 @@ function showExistingWindow() {
 }
 
 const gotTheLock = app.requestSingleInstanceLock()
+bootTrace('single-instance-lock', gotTheLock ? 'acquired' : 'denied - another instance is running, this one exits')
 if (!gotTheLock) {
   app.exit(0)
 } else {
   app.on('second-instance', () => {
+    bootTrace('second-instance')
     showExistingWindow()
   })
 }
 
 function createWindow() {
+  bootTrace('create-window')
   if (mainWindow && !mainWindow.isDestroyed()) {
+    bootTrace('create-window-reused')
     showExistingWindow()
     return
   }
@@ -95,28 +143,89 @@ function createWindow() {
   }
 
   // Dev or production
+  bootTrace('window-loading', process.env.ELECTRON_RENDERER_URL || 'file:// renderer/index.html')
   if (process.env.ELECTRON_RENDERER_URL) {
     mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
   } else {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
 
+  // Each of these is a different way for the user to end up with "nothing".
+  const wc = mainWindow.webContents
+  wc.on('did-finish-load', () => bootTrace('renderer-did-finish-load'))
+  wc.on(
+    'did-fail-load',
+    (_event, code, description, validatedUrl, isMainFrame) =>
+      bootTraceError(
+        'renderer-did-fail-load',
+        new Error(`code=${code} desc=${description} mainFrame=${isMainFrame} url=${validatedUrl}`)
+      )
+  )
+  wc.on('render-process-gone', (_event, details) =>
+    bootTraceFatal(
+      'render-process-gone',
+      new Error(`reason=${details.reason} exitCode=${details.exitCode}`),
+      'صفحهٔ برنامه به‌طور غیرمنتظره بسته شد.'
+    )
+  )
+  wc.on('unresponsive', () => bootTraceError('renderer-unresponsive', new Error('renderer stopped responding')))
+  wc.on('responsive', () => bootTrace('renderer-responsive'))
+  wc.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level !== 3) return // errors only; keep the trail readable
+    bootTrace('renderer-error', `${message} (${sourceId}:${line})`)
+  })
+
+  bootWatchdogSlow = setTimeout(() => {
+    if (bootWindowShown) return
+    bootTraceError('window-slow-to-show', new Error(`still not visible after ${BOOT_WINDOW_SLOW_MS / 1000}s`))
+  }, BOOT_WINDOW_SLOW_MS)
+
+  bootWatchdogStuck = setTimeout(() => {
+    if (bootWindowShown) return
+    // The window may exist and be visible without ever emitting ready-to-show.
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+      bootWindowShown = true
+      bootTrace('window-visible-without-ready-to-show')
+      return
+    }
+    bootTraceFatal(
+      'window-never-shown',
+      new Error(`no window visible after ${BOOT_WINDOW_STUCK_MS / 1000}s`),
+      'پنجرهٔ برنامه ظاهر نشد.'
+    )
+  }, BOOT_WINDOW_STUCK_MS)
+
   mainWindow.once('ready-to-show', () => {
+    bootWindowShown = true
+    clearBootWatchdogs()
+    bootTrace('window-ready-to-show')
     mainWindow?.show()
+  })
+  mainWindow.on('show', () => {
+    bootWindowShown = true
+    clearBootWatchdogs()
+    bootTrace('window-visible')
   })
 
   // Initialize IPC
   initIpc(mainWindow)
+  bootTrace('ipc-initialized')
 
   // Built-in ringtone WAVs under userData
   try {
     ensureDefaultRingtones()
-  } catch {}
+    bootTrace('ringtones-ready')
+  } catch (err) {
+    bootTraceError('ringtones-ready', err)
+  }
 
   // Create tray
   const settings = getSettings()
   if (settings.enableTray) {
     createTray(mainWindow)
+    bootTrace('tray-created')
+  } else {
+    bootTrace('tray-disabled')
   }
 
   // Minimize to tray on close — unless Quit was requested from the tray
@@ -125,10 +234,12 @@ function createWindow() {
     if (settings.minimizeToTray && mainWindow && !mainWindow.isDestroyed()) {
       e.preventDefault()
       mainWindow.hide()
+      bootTrace('window-hidden-to-tray')
     }
   })
 
   mainWindow.on('closed', () => {
+    bootTrace('window-closed')
     mainWindow = null
   })
 
@@ -153,29 +264,38 @@ function createWindow() {
 app.whenReady().then(() => {
   if (!gotTheLock) return
 
-  // Keep softphone alive if a media packet fails — don't take down SIP registration
-  process.on('uncaughtException', (err) => {
-    console.error('Uncaught exception (kept alive):', err)
-  })
-  process.on('unhandledRejection', (err) => {
-    console.error('Unhandled rejection (kept alive):', err)
-  })
+  bootTrace('app-ready')
 
-  initSettingsStore()
-  void applyProxySettings(getSettings().proxy)
-  migratePlainSipLogs()
-  void syncOperatorAppVersion()
+  try {
+    initSettingsStore()
+    bootTrace('settings-loaded')
 
-  createWindow()
+    void applyProxySettings(getSettings().proxy)
+    bootTrace('proxy-applying')
 
-  globalShortcut.register('F2', () => {
-    mainWindow?.webContents.send('hotkey:answer')
-  })
-  globalShortcut.register('F4', () => {
-    mainWindow?.webContents.send('hotkey:hangup')
-  })
+    migratePlainSipLogs()
+    bootTrace('sip-logs-migrated')
+
+    void syncOperatorAppVersion()
+
+    createWindow()
+    bootTrace('startup-complete')
+
+    globalShortcut.register('F2', () => {
+      mainWindow?.webContents.send('hotkey:answer')
+    })
+    globalShortcut.register('F4', () => {
+      mainWindow?.webContents.send('hotkey:hangup')
+    })
+    bootTrace('hotkeys-registered', 'F2 answer, F4 hangup')
+  } catch (err) {
+    // Before this change a throw here left the app running head-less: no window,
+    // no tray, no message — "the app does not open".
+    bootTraceFatal('startup', err, 'برنامه در مرحلهٔ راه‌اندازی خطا داد و پنجره‌اش باز نشد.')
+  }
 
   app.on('activate', () => {
+    bootTrace('app-activate')
     if (!mainWindow || mainWindow.isDestroyed()) {
       createWindow()
     } else {
@@ -185,6 +305,7 @@ app.whenReady().then(() => {
 })
 
 app.on('before-quit', () => {
+  bootTrace('before-quit')
   // Fire-and-forget unregister; do not block quit
   void stopSipEngine()
   void stopSocketServer()
@@ -193,8 +314,10 @@ app.on('before-quit', () => {
 app.on('window-all-closed', () => {
   const settings = getSettings()
   if (settings.enableTray && settings.minimizeToTray && !isAppQuitting()) {
+    bootTrace('window-all-closed-kept-alive-by-tray')
     return
   }
+  bootTrace('window-all-closed-quitting')
   globalShortcut.unregisterAll()
   destroyTray()
   if (process.platform !== 'darwin') {
@@ -203,6 +326,11 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
+  bootTrace('will-quit')
   globalShortcut.unregisterAll()
   destroyTray()
+})
+
+app.on('child-process-gone', (_event, details) => {
+  bootTraceError('child-process-gone', new Error(`type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`))
 })

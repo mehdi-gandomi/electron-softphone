@@ -413,6 +413,10 @@ const fa: Dict = {
   'debug.hideRaw': 'مخفی کردن خام',
   'debug.showRaw': 'نمایش پیام خام SIP',
   'debug.reconnectFailed': 'اتصال مجدد ناموفق بود',
+  'debug.bootTrace': 'گزارش راه‌اندازی',
+  'debug.bootTraceHelp': 'مراحل بالا آمدن برنامه در پروسهٔ اصلی. آخرین خط نشان می‌دهد راه‌اندازی کجا متوقف شده؛ این گزارش حتی وقتی پنجرهٔ برنامه باز نمی‌شود نوشته می‌شود.',
+  'debug.bootTraceShow': 'نمایش',
+  'debug.bootTraceHide': 'بستن',
 
   // Settings
   'settings.title': 'تنظیمات',
@@ -1046,6 +1050,10 @@ const en: Dict = {
   'debug.hideRaw': 'Hide Raw',
   'debug.showRaw': 'Show Raw SIP Message',
   'debug.reconnectFailed': 'Reconnect failed',
+  'debug.bootTrace': 'Boot trail',
+  'debug.bootTraceHelp': 'Main-process startup stages; the last line shows where booting stopped. Written even when the window never opens.',
+  'debug.bootTraceShow': 'Show',
+  'debug.bootTraceHide': 'Hide',
 
   'settings.title': 'Settings',
   'settings.loading': 'Loading...',

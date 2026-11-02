@@ -93,6 +93,7 @@ import {
   openReleasePage,
 } from './updater'
 import { getBuildDeveloperKey } from '../shared/buildConfig'
+import { getBootTracePath, openBootTraceFile, readBootTraceTail } from './bootTrace'
 
 let sipEngine: SipEngine | null = null
 let mainWindow: BrowserWindow | null = null
@@ -468,6 +469,26 @@ export function initIpc(win: BrowserWindow) {
   ipcMain.handle('debug:get-log-file-path', () => {
     if (!developerSessionUnlocked) return ''
     return getTodayLogPath()
+  })
+
+  // Plain-text boot trail — the one log that exists even when the window never did.
+  ipcMain.handle('boot:trace', (_e, maxLines?: number) => {
+    const denied = denyUnlessDeveloper()
+    if (denied) return { ...denied, path: '', exists: false, lines: [] }
+    const count = Number(maxLines)
+    return readBootTraceTail(Number.isFinite(count) && count > 0 ? count : 200)
+  })
+
+  ipcMain.handle('boot:trace-path', () => {
+    if (!developerSessionUnlocked) return ''
+    return getBootTracePath()
+  })
+
+  ipcMain.handle('boot:open-trace', async () => {
+    const denied = denyUnlessDeveloper()
+    if (denied) return denied
+    const success = await openBootTraceFile()
+    return { success, path: getBootTracePath() }
   })
 
   ipcMain.handle('debug:log-error', (_e, message: string, raw?: string) => {

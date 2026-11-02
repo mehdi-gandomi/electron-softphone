@@ -55,6 +55,11 @@ export function DebugLog() {
   const [emulateMsg, setEmulateMsg] = useState('')
   const [emulating, setEmulating] = useState(false)
   const [realtime, setRealtime] = useState(false)
+  const [bootOpen, setBootOpen] = useState(false)
+  const [bootLines, setBootLines] = useState<string[]>([])
+  const [bootPath, setBootPath] = useState('')
+  const [bootError, setBootError] = useState('')
+  const [bootLoading, setBootLoading] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
   const sipStatus = useSipStore((s) => s.status)
@@ -203,6 +208,37 @@ export function DebugLog() {
     await window.api.debug.openLogsFolder()
   }
 
+  // The main-process boot trail: the only log that exists when the window never did.
+  const fetchBootTrace = async () => {
+    setBootLoading(true)
+    setBootError('')
+    try {
+      const res = await window.api.boot.trace(300)
+      if (res.error) {
+        setBootError(res.error)
+        setBootLines([])
+        return
+      }
+      setBootLines(res.lines || [])
+      setBootPath(res.path || '')
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBootLoading(false)
+    }
+  }
+
+  const handleCopyBootTrace = async () => {
+    try {
+      const ok = await window.api.clipboard.writeText(bootLines.join('\n'))
+      if (!ok) throw new Error('clipboard failed')
+      setSaveMsg(t('debug.copied'))
+    } catch {
+      setSaveMsg(t('debug.copyFailed'))
+    }
+    setTimeout(() => setSaveMsg(''), 2000)
+  }
+
   const filterLabels: Record<typeof filter, string> = {
     all: t('debug.filter.all'),
     call: t('debug.filter.call'),
@@ -304,6 +340,67 @@ export function DebugLog() {
             <span className="text-[11px] text-text-secondary break-all">{emulateMsg}</span>
           )}
         </div>
+      </div>
+
+      <div className="mb-3 rounded-xl border border-border bg-bg-surface p-3 space-y-2">
+        <button
+          type="button"
+          onClick={() => {
+            const next = !bootOpen
+            setBootOpen(next)
+            if (next && bootLines.length === 0) void fetchBootTrace()
+          }}
+          className="w-full flex items-center justify-between gap-2 text-start"
+        >
+          <span className="text-sm font-semibold text-text">{t('debug.bootTrace')}</span>
+          <span className="text-[11px] text-text-muted flex-shrink-0">
+            {bootOpen ? t('debug.bootTraceHide') : t('debug.bootTraceShow')}
+          </span>
+        </button>
+        <p className="text-[11px] text-text-muted">{t('debug.bootTraceHelp')}</p>
+        {bootOpen && (
+          <>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => void fetchBootTrace()}
+                disabled={bootLoading}
+                className="btn-ghost text-xs py-1 px-3"
+              >
+                {t('debug.refresh')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyBootTrace()}
+                disabled={bootLines.length === 0}
+                className="btn-ghost text-xs py-1 px-3"
+              >
+                {t('debug.copy')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void window.api.boot.openTrace()}
+                className="btn-ghost text-xs py-1 px-3"
+              >
+                {t('debug.openFolder')}
+              </button>
+            </div>
+            {bootError && <div className="text-[11px] text-error break-all">{bootError}</div>}
+            {bootPath && (
+              <div className="text-[11px] text-text-muted break-all" dir="ltr">
+                {bootPath}
+              </div>
+            )}
+            {bootLines.length > 0 && (
+              <pre
+                dir="ltr"
+                className="bg-bg p-2 rounded-lg border border-border text-[10px] text-text-secondary leading-4 max-h-56 overflow-y-auto whitespace-pre-wrap break-all font-mono"
+              >
+                {bootLines.join('\n')}
+              </pre>
+            )}
+          </>
+        )}
       </div>
 
       <div className={`mb-3 px-3 py-2 rounded-xl border text-xs ${

@@ -165,6 +165,18 @@ export interface ElectronAPI {
     openMicPrivacySettings: () => Promise<{ success: boolean; error?: string }>
   }
 
+  /** Plain-text main-process boot trail (startup-trace.log). Developer-gated. */
+  boot: {
+    trace: (maxLines?: number) => Promise<{
+      path: string
+      exists: boolean
+      lines: string[]
+      error?: string
+    }>
+    tracePath: () => Promise<string>
+    openTrace: () => Promise<{ success: boolean; path?: string; error?: string }>
+  }
+
   ringtone: {
     list: () => Promise<Array<{ id: string; name: string; path: string; builtin: boolean }>>
     import: () => Promise<{ success: boolean; path?: string; name?: string; error?: string }>
@@ -382,6 +394,12 @@ const api: ElectronAPI = {
       ipcRenderer.invoke('debug:emulate-incoming-call', payload),
     logError: (message, raw) => ipcRenderer.invoke('debug:log-error', message, raw),
     openMicPrivacySettings: () => ipcRenderer.invoke('debug:open-mic-privacy'),
+  },
+
+  boot: {
+    trace: (maxLines) => ipcRenderer.invoke('boot:trace', maxLines),
+    tracePath: () => ipcRenderer.invoke('boot:trace-path'),
+    openTrace: () => ipcRenderer.invoke('boot:open-trace'),
   },
 
   ringtone: {

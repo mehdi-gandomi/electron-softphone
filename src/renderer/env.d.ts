@@ -166,6 +166,16 @@ declare global {
         logError: (message: string, raw?: string) => Promise<boolean>
         openMicPrivacySettings: () => Promise<{ success: boolean; error?: string }>
       }
+      boot: {
+        trace: (maxLines?: number) => Promise<{
+          path: string
+          exists: boolean
+          lines: string[]
+          error?: string
+        }>
+        tracePath: () => Promise<string>
+        openTrace: () => Promise<{ success: boolean; path?: string; error?: string }>
+      }
       ringtone: {
         list: () => Promise<Array<{ id: string; name: string; path: string; builtin: boolean }>>
         import: () => Promise<{ success: boolean; path?: string; name?: string; error?: string }>
