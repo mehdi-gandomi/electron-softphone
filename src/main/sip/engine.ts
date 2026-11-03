@@ -89,6 +89,9 @@ export class SipEngine extends EventEmitter {
   private refreshFailCount = 0
   /** After a no-response timeout, one retry with the socket on 0.0.0.0. */
   private anyBindFallbackUsed = false
+  /** Full re-register loop after keepalive gave up (3/3), with growing backoff. */
+  private regRecoveryTimer: ReturnType<typeof setTimeout> | null = null
+  private regRecoveryDelaySec = 15
 
   // Active calls
   private activeCalls = new Map<string, CallInfo>()
@@ -209,6 +212,7 @@ export class SipEngine extends EventEmitter {
     addLog('info', 'Stopping SIP engine...')
     this.clearRegTimeout()
     this.stopRegTimer()
+    this.stopRecoveryTimer()
     try { await this.unregister() } catch {}
     this.registered = false
     await this.transport.stop()
@@ -246,6 +250,7 @@ export class SipEngine extends EventEmitter {
     const toward = getLocalIpToward(targetHost)
     this.localIp = toward || getLocalIp()
     this.anyBindFallbackUsed = false
+    this.stopRecoveryTimer()
     this.bindAddress = isLoopbackHost(targetHost) ? '0.0.0.0' : this.localIp
     addLog('info', `Account configured: ${account.username}@${account.sipServer}`)
     addLog('info', `Local IP for signaling/media (toward PBX): ${this.localIp}`)
@@ -318,6 +323,7 @@ export class SipEngine extends EventEmitter {
       const errorMessage = `Failed to send REGISTER to ${target.host}:${target.port}: ${err.message}`
       addLog('error', errorMessage)
       this.emit('registration-status', { status: 'failed', expires: 0, errorMessage })
+      if (!refresh) this.scheduleRecoveryRegister()
       throw err
     }
   }
@@ -341,6 +347,7 @@ export class SipEngine extends EventEmitter {
           expires: 0,
           errorMessage: `No response from SIP server ${target.host}:${target.port} (timeout 12s). Check server address, port, firewall, and UDP connectivity.`,
         })
+        this.scheduleRecoveryRegister()
         return
       }
       this.startRegTimer(10)
@@ -353,6 +360,7 @@ export class SipEngine extends EventEmitter {
     const errorMessage = `No response from SIP server ${target.host}:${target.port} (timeout 12s). Check server address, port, firewall, and UDP connectivity.`
     addLog('error', errorMessage)
     this.emit('registration-status', { status: 'failed', expires: 0, errorMessage })
+    this.scheduleRecoveryRegister()
   }
 
   /**
@@ -399,6 +407,9 @@ export class SipEngine extends EventEmitter {
 
     this.clearRegTimeout()
     this.stopRegTimer()
+    // Explicit unregister must also end the auto-recovery loop, otherwise the
+    // phone would silently re-register right after going offline.
+    this.stopRecoveryTimer()
     this.registered = false
 
     const a = this.account
@@ -450,6 +461,36 @@ export class SipEngine extends EventEmitter {
       clearTimeout(this.regTimer)
       this.regTimer = null
     }
+  }
+
+  /**
+   * After keepalive REGISTERs die (3/3 timeouts or send failure) the engine used
+   * to stay offline forever — PBX recovery was never noticed without an app restart
+   * (seen in the field: 3 keepalive timeouts at 11:16–11:17, no REGISTER ever again).
+   * Retry a full REGISTER with backoff 15s → 30s → 60s → 120s (capped) until it lands;
+   * success resets the chain via stopRecoveryTimer().
+   */
+  private scheduleRecoveryRegister() {
+    if (this.regRecoveryTimer || !this.account) return
+    const delaySec = this.regRecoveryDelaySec
+    this.regRecoveryDelaySec = Math.min(this.regRecoveryDelaySec * 2, 120)
+    addLog('info', `Auto re-registration in ${delaySec}s (backoff, next ${this.regRecoveryDelaySec}s)`)
+    this.regRecoveryTimer = setTimeout(() => {
+      this.regRecoveryTimer = null
+      if (this.registered || !this.account) return
+      addLog('info', 'Re-registering (auto recovery)')
+      void this.register().catch(() => {
+        /* transport send failures already scheduled the next recovery attempt */
+      })
+    }, delaySec * 1000)
+  }
+
+  private stopRecoveryTimer() {
+    if (this.regRecoveryTimer) {
+      clearTimeout(this.regRecoveryTimer)
+      this.regRecoveryTimer = null
+    }
+    this.regRecoveryDelaySec = 15
   }
 
   // ============================================================
@@ -2229,6 +2270,7 @@ export class SipEngine extends EventEmitter {
       addLog('info', `Registration SUCCESS (expires=${expires}s)`)
       this.registered = true
       this.refreshFailCount = 0
+      this.stopRecoveryTimer()
       this.startRegTimer(expires)
       this.emit('registration-status', { status: 'registered', expires })
       return

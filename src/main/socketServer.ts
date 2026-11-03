@@ -679,8 +679,14 @@ function buildCallPayload(event: string, call: CallInfo, extra?: Record<string, 
     duration: durationSec,
     timestamp: tehranAt,
     call_time_info: tehranAt,
-    answered: tehranAt,
-    answered_at: tehranAt,
+    // answered/answered_at describe when the call was picked up — never fabricate
+    // them for un-answered calls (missed/CANCEL-ed), the form must see them as absent.
+    ...(call.answerTime > 0
+      ? {
+          answered: formatTehranWallDateTime(new Date(call.answerTime)),
+          answered_at: formatTehranWallDateTime(new Date(call.answerTime)),
+        }
+      : {}),
     // hangup_by is only meaningful once a call has ended (or in a nuisance report);
     // never attribute an attribution to a ringing/answered call.
     ...(event === 'call_ended' || event === 'nuisance_report'
