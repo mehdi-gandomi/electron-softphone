@@ -126,12 +126,19 @@ function AppContent() {
   }
 
   const handleLoginSuccess = async (profile: UserProfile) => {
-    await persistUserAccess({
+    const nextAccess: UserAccessState = {
       status: 'logged_in',
       profile,
       selectedExtensionId: '',
       reservedExtension: null,
-    })
+    }
+    await window.api.settings.set('userAccess', nextAccess)
+    try {
+      const fresh = (await window.api.settings.get()) as AppSettings
+      setSettings({ ...fresh, userAccess: nextAccess })
+    } catch {
+      await persistUserAccess(nextAccess)
+    }
     try {
       await window.api.socket.emitOperator()
     } catch {

@@ -86,12 +86,15 @@ export function ShiftExpiryGuard({
   const onForceLogoutRef = useRef(onForceLogout)
   onForceLogoutRef.current = onForceLogout
 
+  // New login session: clear sticky "shift ended" state from a previous user.
+  // Do not clear when status becomes needs_login — the ended popup must stay until OK.
   useEffect(() => {
-    if (armedRef.current) return
+    if (userAccess.status !== 'logged_in' || !userAccess.profile?.nationalCode) return
+    armedRef.current = false
     sawOnShiftRef.current = false
     loggingOutRef.current = null
     setShowEnded(false)
-  }, [userAccess.profile?.nationalCode])
+  }, [userAccess.status, userAccess.profile?.nationalCode])
 
   useEffect(() => {
     if (userAccess.status !== 'logged_in' || !userAccess.profile) {
@@ -123,9 +126,12 @@ export function ShiftExpiryGuard({
           latestShiftLookup?: LatestShiftLookup | null
         }
         let lookup = settings.latestShiftLookup || null
+        // Ignore leftover lookup from another national code.
+        if (lookup && !nationalCodesEqual(lookup.nationalCode, nationalCode)) {
+          lookup = null
+        }
         if (
           lookup &&
-          nationalCodesEqual(lookup.nationalCode, nationalCode) &&
           lookup.hasShift &&
           (lookup.isOnShift || isCurrentlyOnShift(lookup))
         ) {
@@ -138,11 +144,7 @@ export function ShiftExpiryGuard({
         if (refreshed.success) {
           lookup = toLookup(nationalCode, refreshed)
           await persistLookup(lookup)
-        } else if (
-          lookup &&
-          nationalCodesEqual(lookup.nationalCode, nationalCode) &&
-          (lookup.shifts || []).length > 0
-        ) {
+        } else if (lookup && (lookup.shifts || []).length > 0) {
           lookup = {
             ...lookup,
             isOnShift: isCurrentlyOnShift(lookup),
@@ -162,17 +164,19 @@ export function ShiftExpiryGuard({
           return
         }
 
-        const endedByDates = hasExplicitShiftEnded(lookup)
-        const datesKnown =
-          isNowWithinTehranRange(
-            lookup.profile?.startDateTime,
-            lookup.profile?.endDateTime
-          ) !== null
+        const endedByDates = hasExplicitShiftEnded(lookup) === true
+        const stillHasShiftRules = (lookup.shifts || []).some((shift) =>
+          isOnShiftNow({
+            shiftSlotRule: shift.shiftSlotRule,
+            orderShift: shift.orderShift,
+          })
+        )
         const endedByRules =
-          !datesKnown &&
           sawOnShiftRef.current &&
-          (lookup.shifts || []).length > 0
+          (lookup.shifts || []).length > 0 &&
+          !stillHasShiftRules
 
+        // Only force-logout when we know the window ended — never on parse/cache ambiguity.
         if (!endedByDates && !endedByRules) return
 
         armedRef.current = true

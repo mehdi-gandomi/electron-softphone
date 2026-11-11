@@ -6,27 +6,51 @@ import {
   qualifyNationalCode,
 } from '../../lib/mockAuth'
 import { formatApiDateTimeFa, formatJalaliDateLong } from '../../lib/persianDate'
-import { nationalCodesEqual } from '../../../shared/nationalCode'
-import { isNowWithinTehranRange } from '../../../shared/shiftTime'
-import type { LatestShiftLookup, UserProfile } from '../../../shared/types'
+import { isNowWithinTehranRange, isOnShiftNow } from '../../../shared/shiftTime'
+import type { LatestShiftLookup, ShiftAssignment, UserProfile } from '../../../shared/types'
 
 function resolveLoginOnShift(
   profile: UserProfile,
   result: {
     hasShift?: boolean
     shiftAccess?: { isWithinShift?: boolean } | null
-  },
-  previous: LatestShiftLookup | null | undefined,
-  sameUser: boolean
+    shifts?: ShiftAssignment[]
+  }
 ): boolean {
   if (isNowWithinTehranRange(profile.startDateTime, profile.endDateTime) === true) {
     return true
   }
-  return (
-    result.shiftAccess?.isWithinShift === true ||
-    result.hasShift === false ||
-    (sameUser ? previous?.isOnShift === true : false)
+  if (result.shiftAccess?.isWithinShift === true) return true
+  if (result.hasShift === false) return true
+  return (result.shifts || []).some((shift) =>
+    isOnShiftNow({
+      shiftSlotRule: shift.shiftSlotRule,
+      orderShift: shift.orderShift,
+    })
   )
+}
+
+async function persistFreshLoginSession(
+  profile: UserProfile,
+  session: unknown,
+  result: {
+    hasShift?: boolean
+    shiftAccess?: { isWithinShift?: boolean } | null
+    shifts?: ShiftAssignment[]
+  }
+): Promise<void> {
+  // Drop previous operator session/SIP login account/shift cache before writing the new one.
+  await window.api.auth.clearSession()
+  await window.api.settings.set('authSession', session)
+  const lookup: LatestShiftLookup = {
+    nationalCode: profile.nationalCode,
+    hasShift: result.hasShift === true,
+    isOnShift: resolveLoginOnShift(profile, result),
+    profile,
+    shifts: result.shifts || [],
+    fetchedAt: new Date().toISOString(),
+  }
+  await window.api.settings.set('latestShiftLookup', lookup)
 }
 
 interface LoginGateProps {
@@ -120,35 +144,7 @@ export function LoginGate({
         setError(result.error || t('auth.invalidPassword'))
         return
       }
-      await window.api.settings.set('authSession', result.session)
-      if (result.profile) {
-        const current = (await window.api.settings.get()) as {
-          latestShiftLookup?: LatestShiftLookup | null
-        }
-        const previous = current.latestShiftLookup
-        const sameUser = nationalCodesEqual(
-          previous?.nationalCode,
-          result.profile.nationalCode
-        )
-        await window.api.settings.set('latestShiftLookup', {
-          nationalCode: result.profile.nationalCode,
-          hasShift:
-            typeof result.hasShift === 'boolean'
-              ? result.hasShift
-              : sameUser
-                ? previous?.hasShift === true
-                : false,
-          isOnShift: resolveLoginOnShift(result.profile, result, previous, sameUser),
-          profile: result.profile,
-          shifts:
-            result.shifts && result.shifts.length > 0
-              ? result.shifts
-              : sameUser && previous?.shifts?.length
-                ? previous.shifts
-                : [],
-          fetchedAt: new Date().toISOString(),
-        })
-      }
+      await persistFreshLoginSession(result.profile, result.session, result)
       onLoginSuccess(result.profile)
     } finally {
       setLoggingIn(false)
@@ -177,35 +173,7 @@ export function LoginGate({
         setError(result.error || t('auth.retryLoginFailed'))
         return
       }
-      await window.api.settings.set('authSession', result.session)
-      if (result.profile) {
-        const current = (await window.api.settings.get()) as {
-          latestShiftLookup?: LatestShiftLookup | null
-        }
-        const previous = current.latestShiftLookup
-        const sameUser = nationalCodesEqual(
-          previous?.nationalCode,
-          result.profile.nationalCode
-        )
-        await window.api.settings.set('latestShiftLookup', {
-          nationalCode: result.profile.nationalCode,
-          hasShift:
-            typeof result.hasShift === 'boolean'
-              ? result.hasShift
-              : sameUser
-                ? previous?.hasShift === true
-                : false,
-          isOnShift: resolveLoginOnShift(result.profile, result, previous, sameUser),
-          profile: result.profile,
-          shifts:
-            result.shifts && result.shifts.length > 0
-              ? result.shifts
-              : sameUser && previous?.shifts?.length
-                ? previous.shifts
-                : [],
-          fetchedAt: new Date().toISOString(),
-        })
-      }
+      await persistFreshLoginSession(result.profile, result.session, result)
       onLoginSuccess(result.profile)
     } finally {
       setResolvingConflict(false)

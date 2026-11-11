@@ -1,10 +1,8 @@
 import type { AuthSession, ShiftAssignment, UserProfile } from '../../shared/types'
 import { normalizeNationalCode } from '../../shared/nationalCode'
-import {
-  formatShiftDurationLabelFa,
-  formatShiftMoment,
-} from './persianDate'
-import { getShiftWindow } from '../../shared/shiftTime'
+import { formatShiftDurationLabelFa } from './persianDate'
+import { formatTehranWallDateTime } from '../../shared/clockGate'
+import { getShiftWindow, parseTehranDateTime } from '../../shared/shiftTime'
 import { mapShiftItems } from './shiftInfoApi'
 
 export type ShiftAccessInfo = {
@@ -111,20 +109,6 @@ export type AuthLoginResult =
       shiftAccess?: ShiftAccessInfo | null
     }
 
-function parseDateTime(value?: string | null): Date | null {
-  if (!value) return null
-  const normalized = value.trim().replace(' ', 'T')
-  const date = new Date(normalized)
-  return Number.isNaN(date.getTime()) ? null : date
-}
-
-function formatDisplayMoment(value?: string | null, reference?: string | null): string {
-  const date = parseDateTime(value)
-  if (!date) return value || ''
-  const ref = parseDateTime(reference) || date
-  return formatShiftMoment(date, ref)
-}
-
 function splitFullName(fullName: string): { firstName: string; lastName: string } {
   const parts = fullName.trim().split(/\s+/).filter(Boolean)
   if (parts.length === 0) return { firstName: '', lastName: '' }
@@ -143,24 +127,29 @@ function mapShiftAccess(raw?: EmdadPhoneShiftAccess | null): ShiftAccessInfo | n
   }
 }
 
+/**
+ * Keep machine-readable Asia/Tehran datetimes in profile fields.
+ * UI must format with formatApiDateTimeFa — never store Persian/Jalali labels here
+ * or ShiftExpiryGuard cannot parse the window and may force-logout wrongly.
+ */
 function enrichShiftLabels(shift: EmdadPhoneShiftSummary): Pick<
   UserProfile,
   'shiftHour' | 'startDateTime' | 'endDateTime'
 > {
-  const startRaw = shift.startDateTime
-  const endRaw = shift.endDateTime
+  const startRaw = String(shift.startDateTime || '').trim()
+  const endRaw = String(shift.endDateTime || '').trim()
   if (startRaw || endRaw) {
     let durationLabel = shift.shiftHour || ''
-    const startAt = parseDateTime(startRaw)
-    const endAt = parseDateTime(endRaw)
+    const startAt = parseTehranDateTime(startRaw)
+    const endAt = parseTehranDateTime(endRaw)
     if (startAt && endAt) {
       const hours = Math.round((endAt.getTime() - startAt.getTime()) / 3600000)
       if (hours > 0) durationLabel = formatShiftDurationLabelFa(hours)
     }
     return {
       shiftHour: durationLabel,
-      startDateTime: formatDisplayMoment(startRaw, startRaw),
-      endDateTime: formatDisplayMoment(endRaw, startRaw),
+      startDateTime: startRaw,
+      endDateTime: endRaw,
     }
   }
 
@@ -172,16 +161,16 @@ function enrichShiftLabels(shift: EmdadPhoneShiftSummary): Pick<
     if (window) {
       return {
         shiftHour: formatShiftDurationLabelFa(window.durationHours),
-        startDateTime: formatShiftMoment(window.startAt, window.startAt),
-        endDateTime: formatShiftMoment(window.endAt, window.startAt),
+        startDateTime: formatTehranWallDateTime(window.startAt),
+        endDateTime: formatTehranWallDateTime(window.endAt),
       }
     }
   }
 
   return {
     shiftHour: shift.shiftHour || '',
-    startDateTime: shift.startDateTime || '',
-    endDateTime: shift.endDateTime || '',
+    startDateTime: '',
+    endDateTime: '',
   }
 }
 

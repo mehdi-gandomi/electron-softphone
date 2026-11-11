@@ -1,15 +1,13 @@
 import type { ShiftAssignment, UserProfile } from '../../shared/types'
 import { normalizeNationalCode } from '../../shared/nationalCode'
+import { formatTehranWallDateTime } from '../../shared/clockGate'
 import {
   getShiftDurationHours,
   isNowWithinTehranRange,
   isOnShiftNow,
   resolveCurrentShiftWindow,
 } from '../../shared/shiftTime'
-import {
-  formatShiftDurationLabelFa,
-  formatShiftMoment,
-} from './persianDate'
+import { formatShiftDurationLabelFa } from './persianDate'
 
 type ShiftInfoApiShift = {
   personnel_id?: number
@@ -189,8 +187,8 @@ function applyShiftSchedule(
     profile: {
       ...profile,
       shiftHour: formatShiftDurationLabelFa(getShiftDurationHours(window)),
-      startDateTime: formatShiftMoment(window.startAt, window.startAt),
-      endDateTime: formatShiftMoment(window.endAt, window.startAt),
+      startDateTime: formatTehranWallDateTime(window.startAt),
+      endDateTime: formatTehranWallDateTime(window.endAt),
     },
   }
 }
