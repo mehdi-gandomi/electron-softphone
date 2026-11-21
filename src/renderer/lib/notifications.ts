@@ -32,9 +32,10 @@ export function notifyIncomingCall(call: IncomingCallInfo): Notification | null 
   if (!('Notification' in window) || Notification.permission !== 'granted') return null
 
   const title = 'تماس ورودی'
-  const body = call.remoteName
-    ? `${call.remoteName} — ${call.remoteNumber}`
-    : call.remoteNumber
+  const number = call.remoteNumber?.trim() || 'بدون شماره'
+  const body = call.remoteName?.trim()
+    ? `${call.remoteName.trim()} — ${number}`
+    : number
 
   try {
     // Close any previous call notification first

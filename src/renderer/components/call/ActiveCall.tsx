@@ -281,7 +281,11 @@ function ActiveCallPanel({
     call.state === 'connecting' ? t('call.connecting') :
     call.state
 
-  const displayName = call.remoteName || call.remoteNumber
+  const hasCallerNumber = Boolean(call.remoteNumber?.trim())
+  const callerLabel = hasCallerNumber ? call.remoteNumber : t('incoming.noNumber')
+  const displayName = call.remoteName?.trim() || ''
+  const showDisplayName =
+    Boolean(displayName) && displayName !== call.remoteNumber
   const onHold = call.isOnHold || call.state === 'holding'
 
   return (
@@ -294,7 +298,12 @@ function ActiveCallPanel({
         {waitingCall && (
           <div className="mb-4 -mt-1 flex items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2">
             <p className="min-w-0 flex-1 text-[11px] font-semibold text-warning leading-snug">
-              {t('call.waitingLine', { number: waitingCall.remoteNumber || waitingCall.remoteName || '' })}
+              {t('call.waitingLine', {
+                number:
+                  waitingCall.remoteNumber?.trim() ||
+                  waitingCall.remoteName?.trim() ||
+                  t('incoming.noNumber'),
+              })}
             </p>
             <button
               type="button"
@@ -309,8 +318,15 @@ function ActiveCallPanel({
           <p className="text-[11px] text-accent font-semibold mb-2">
             {failed ? t('call.resultTitle') : t('call.activeTitle')}
           </p>
-          <h2 className="text-2xl font-bold text-text tracking-wide" dir="ltr">{call.remoteNumber}</h2>
-          {call.remoteName && call.remoteName !== call.remoteNumber && (
+          <h2
+            className={`text-2xl font-bold tracking-wide ${
+              hasCallerNumber ? 'text-text' : 'text-text-secondary'
+            }`}
+            dir={hasCallerNumber ? 'ltr' : undefined}
+          >
+            {callerLabel}
+          </h2>
+          {showDisplayName && (
             <p className="text-sm text-text-secondary mt-1">{displayName}</p>
           )}
         </div>

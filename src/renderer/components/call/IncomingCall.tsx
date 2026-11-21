@@ -38,6 +38,8 @@ export function IncomingCall() {
   const ringTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const blobUrlRef = useRef<string | null>(null)
+  // Bumped on every stop so in-flight async startRingtone cannot resume after the popup closes
+  const ringGenRef = useRef(0)
   const [showBlacklist, setShowBlacklist] = useState(false)
   const [blacklistReason, setBlacklistReason] = useState('')
   const [blacklistError, setBlacklistError] = useState('')
@@ -45,9 +47,13 @@ export function IncomingCall() {
   // Keep the auto-reject timeout readable without re-running the ringtone effect
   const blacklistOpenRef = useRef(false)
   blacklistOpenRef.current = showBlacklist
-  const alreadyBlacklisted = useBlacklistStore((s) => s.has(incomingCall?.remoteNumber))
+  const hasCallerNumber = Boolean(incomingCall?.remoteNumber?.trim())
+  const alreadyBlacklisted = useBlacklistStore((s) =>
+    hasCallerNumber ? s.has(incomingCall?.remoteNumber) : false
+  )
 
   const stopRingtone = useCallback(() => {
+    ringGenRef.current += 1
     if (ringTimerRef.current) {
       clearInterval(ringTimerRef.current)
       ringTimerRef.current = null
@@ -67,11 +73,17 @@ export function IncomingCall() {
     }
   }, [])
 
-  const startClassicBeep = useCallback(async (volume: number, outputDevice = '') => {
+  const startClassicBeep = useCallback(async (volume: number, outputDevice = '', gen?: number) => {
+    if (gen !== undefined && ringGenRef.current !== gen) return
     const ctx = new AudioContext()
     ringCtxRef.current = ctx
     await applyOutputSink(ctx, outputDevice)
     if (ringCtxRef.current !== ctx) return
+    if (gen !== undefined && ringGenRef.current !== gen) {
+      ctx.close().catch(() => {})
+      if (ringCtxRef.current === ctx) ringCtxRef.current = null
+      return
+    }
     const gainLevel = Math.max(0.05, Math.min(1, volume)) * 0.2
 
     const beep = () => {
@@ -109,23 +121,43 @@ export function IncomingCall() {
     ringTimerRef.current = setInterval(beep, 2000)
   }, [])
 
-  const startFileRingtone = useCallback(async (dataUrl: string, volume: number, outputDevice = '') => {
+  const startFileRingtone = useCallback(async (
+    dataUrl: string,
+    volume: number,
+    outputDevice = '',
+    gen?: number
+  ) => {
+    if (gen !== undefined && ringGenRef.current !== gen) return
     const audio = new Audio(dataUrl)
     audio.loop = true
     audio.volume = Math.max(0, Math.min(1, volume))
     audioRef.current = audio
     try {
       await applyOutputSink(audio, outputDevice)
+      if (gen !== undefined && ringGenRef.current !== gen) {
+        audio.pause()
+        if (audioRef.current === audio) audioRef.current = null
+        return
+      }
       await audio.play()
+      if (gen !== undefined && ringGenRef.current !== gen) {
+        audio.pause()
+        audio.src = ''
+        if (audioRef.current === audio) audioRef.current = null
+      }
     } catch {
       // Autoplay / decode failure — fall back to classic
+      if (gen !== undefined && ringGenRef.current !== gen) return
       stopRingtone()
-      await startClassicBeep(volume, outputDevice)
+      const nextGen = ringGenRef.current
+      await startClassicBeep(volume, outputDevice, nextGen)
     }
   }, [startClassicBeep, stopRingtone])
 
   const startRingtone = useCallback(async () => {
     stopRingtone()
+    const gen = ringGenRef.current
+    const alive = () => ringGenRef.current === gen
     try {
       const settings = (await window.api.settings.get()) as {
         ringtonePreset?: string
@@ -133,30 +165,34 @@ export function IncomingCall() {
         ringtoneVolume?: number
         outputDevice?: string
       }
+      if (!alive()) return
       const volume = typeof settings.ringtoneVolume === 'number' ? settings.ringtoneVolume : 0.7
       const preset = settings.ringtonePreset || 'classic'
       const customPath = settings.ringtonePath || ''
       const outputDevice = normalizeDeviceId(settings.outputDevice)
 
       if (preset === 'classic') {
-        await startClassicBeep(volume, outputDevice)
+        await startClassicBeep(volume, outputDevice, gen)
         return
       }
 
       const filePath = await window.api.ringtone.resolve(preset, customPath)
+      if (!alive()) return
       if (!filePath) {
-        await startClassicBeep(volume, outputDevice)
+        await startClassicBeep(volume, outputDevice, gen)
         return
       }
 
       const result = await window.api.ringtone.readDataUrl(filePath)
+      if (!alive()) return
       if (!result.success || !result.dataUrl) {
-        await startClassicBeep(volume, outputDevice)
+        await startClassicBeep(volume, outputDevice, gen)
         return
       }
-      await startFileRingtone(result.dataUrl, volume, outputDevice)
+      await startFileRingtone(result.dataUrl, volume, outputDevice, gen)
     } catch {
-      await startClassicBeep(0.7)
+      if (!alive()) return
+      await startClassicBeep(0.7, '', gen)
     }
   }, [startClassicBeep, startFileRingtone, stopRingtone])
 
@@ -176,7 +212,7 @@ export function IncomingCall() {
       return
     }
     answeringRef.current = false
-    startRingtone()
+    void startRingtone()
     const callId = incomingCall.id
     const timer = setTimeout(() => {
       if (answeringRef.current) return
@@ -215,7 +251,7 @@ export function IncomingCall() {
   }, [incomingCall, setIncomingCall, stopRingtone])
 
   const handleBlacklistSubmit = useCallback(async () => {
-    if (!incomingCall) return
+    if (!incomingCall?.remoteNumber?.trim()) return
     setBlacklistBusy(true)
     setBlacklistError('')
     const error = await useBlacklistStore.getState().add({
@@ -240,7 +276,14 @@ export function IncomingCall() {
 
   if (!incomingCall || waitingOnActiveCall) return null
 
-  const displayName = incomingCall.remoteName || incomingCall.remoteNumber
+  const callerLabel = hasCallerNumber
+    ? incomingCall.remoteNumber
+    : t('incoming.noNumber')
+  const displayName = incomingCall.remoteName?.trim() || ''
+  const showDisplayName =
+    Boolean(displayName) &&
+    displayName !== incomingCall.remoteNumber &&
+    (hasCallerNumber || displayName.toLowerCase() !== 'anonymous')
 
   return (
     <div
@@ -264,10 +307,15 @@ export function IncomingCall() {
         </div>
 
         <div className="text-center mb-1">
-          <p className="text-3xl font-bold text-text tracking-wide leading-tight" dir="ltr">
-            {incomingCall.remoteNumber}
+          <p
+            className={`text-3xl font-bold tracking-wide leading-tight ${
+              hasCallerNumber ? 'text-text' : 'text-text-secondary'
+            }`}
+            dir={hasCallerNumber ? 'ltr' : undefined}
+          >
+            {callerLabel}
           </p>
-          {incomingCall.remoteName && incomingCall.remoteName !== incomingCall.remoteNumber && (
+          {showDisplayName && (
             <p className="text-sm text-text-secondary mt-1">{displayName}</p>
           )}
           <p className="text-xs text-text-muted mt-2">
@@ -346,7 +394,7 @@ export function IncomingCall() {
               </div>
             </div>
 
-            {!alreadyBlacklisted && (
+            {hasCallerNumber && !alreadyBlacklisted && (
               <div className="flex justify-center mt-1">
                 <button
                   type="button"
@@ -361,7 +409,7 @@ export function IncomingCall() {
                 </button>
               </div>
             )}
-            {alreadyBlacklisted && (
+            {hasCallerNumber && alreadyBlacklisted && (
               <p className="text-center text-[11px] text-error mt-3">{t('incoming.blacklist.badge')}</p>
             )}
           </>
