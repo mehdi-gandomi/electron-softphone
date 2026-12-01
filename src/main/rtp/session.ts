@@ -5,6 +5,11 @@ import { pcmaDecode, pcmaEncode } from './pcma'
 import type { Codec } from '../../shared/types'
 import dgram from 'dgram'
 
+/** G.711 frame: 20 ms @ 8 kHz = 160 samples = 320 bytes (matches a=ptime:20). */
+const FRAME_BYTES = 320
+/** Cap the queue at 200 ms so a stalled renderer can't build up latency. */
+const MAX_QUEUE_BYTES = FRAME_BYTES * 10
+
 export interface AudioSessionConfig {
   localPort: number
   localAddress?: string
@@ -42,6 +47,8 @@ export class AudioSession extends EventEmitter {
   private firstTxAt = 0
   private lastTxAt = 0
   private firstRxEmitted = false
+  private pcmQueue = Buffer.alloc(0)
+  private sendTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(config: AudioSessionConfig) {
     super()
@@ -69,6 +76,9 @@ export class AudioSession extends EventEmitter {
 
       const onListen = () => {
         this.running = true
+        // Renderer chunks are ~42 ms long; pace them into standards-compliant
+        // 20 ms RTP frames so the PBX jitter buffer sees a steady media clock.
+        this.sendTimer = setInterval(() => this.flushFrame(), 20)
         this.emit('started')
         resolve()
       }
@@ -90,6 +100,11 @@ export class AudioSession extends EventEmitter {
 
   stop() {
     this.running = false
+    if (this.sendTimer) {
+      clearInterval(this.sendTimer)
+      this.sendTimer = null
+    }
+    this.pcmQueue = Buffer.alloc(0)
     if (this.socket) {
       this.socket.close()
       this.socket = null
@@ -99,22 +114,46 @@ export class AudioSession extends EventEmitter {
 
   setSendingPaused(paused: boolean) {
     this.sendingPaused = paused
+    if (paused) this.pcmQueue = Buffer.alloc(0)
   }
 
+  /** Int16LE @ 8 kHz PCM from the renderer — buffered, sent by flushFrame(). */
   sendAudio(pcmData: Buffer) {
+    if (!this.socket || !this.running || this.sendingPaused || pcmData.length === 0) return
+
+    this.pcmQueue = this.pcmQueue.length
+      ? Buffer.concat([this.pcmQueue, pcmData])
+      : Buffer.from(pcmData)
+    if (this.pcmQueue.length > MAX_QUEUE_BYTES) {
+      this.pcmQueue = this.pcmQueue.subarray(this.pcmQueue.length - MAX_QUEUE_BYTES)
+    }
+  }
+
+  /** One 20 ms frame per tick. Never pad with silence: a short queue means
+   *  the capture stalled, and a fake frame would desync the media clock. */
+  private flushFrame() {
     if (!this.socket || !this.running || this.sendingPaused) return
+    if (this.pcmQueue.length < FRAME_BYTES) return
+
+    const frame = this.pcmQueue.subarray(0, FRAME_BYTES)
+    this.pcmQueue = this.pcmQueue.subarray(FRAME_BYTES)
+    this.sendFrame(frame)
+  }
+
+  private sendFrame(frame: Buffer) {
+    if (!this.socket || !this.running) return
 
     try {
       let encoded: Buffer
       switch (this.config.codec) {
         case 'PCMU':
-          encoded = pcmuEncode(pcmData)
+          encoded = pcmuEncode(frame)
           break
         case 'PCMA':
-          encoded = pcmaEncode(pcmData)
+          encoded = pcmaEncode(frame)
           break
         default:
-          encoded = pcmuEncode(pcmData)
+          encoded = pcmuEncode(frame)
       }
 
       const pt = this.config.codec === 'PCMA' ? 8 : 0
@@ -134,6 +173,7 @@ export class AudioSession extends EventEmitter {
       this.lastTxAt = now
       this.seqNum = (this.seqNum + 1) & 0xffff
       // >>> 0 keeps unsigned 32-bit (JS & is signed and crashes writeUInt32BE)
+      // 160 samples @ 8 kHz = 20 ms, matching the frame we just sent and a=ptime:20.
       this.timestamp = (this.timestamp + (this.clockRate === 8000 ? 160 : 960)) >>> 0
     } catch (err) {
       this.emit('error', err instanceof Error ? err : new Error(String(err)))

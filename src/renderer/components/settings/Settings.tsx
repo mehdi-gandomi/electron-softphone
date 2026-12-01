@@ -1071,7 +1071,9 @@ function AdvancedTab({
 
       <Section title={t('settings.advanced.behavior')}>
         <Toggle label={t('settings.advanced.dnd')} checked={settings.dndEnabled} onChange={(v) => onUpdate('dndEnabled', v)} />
-        <Toggle label={t('settings.advanced.blacklist')} checked={settings.blacklistEnabled} onChange={(v) => onUpdate('blacklistEnabled', v)} />
+        {developerUnlocked && (
+          <Toggle label={t('settings.advanced.blacklist')} checked={settings.blacklistEnabled} onChange={(v) => onUpdate('blacklistEnabled', v)} />
+        )}
         <Toggle label={t('settings.advanced.autoAnswer')} checked={settings.autoAnswer} onChange={(v) => onUpdate('autoAnswer', v)} />
         <Toggle label={t('settings.advanced.minimizeTray')} checked={settings.minimizeToTray} onChange={(v) => onUpdate('minimizeToTray', v)} />
         <Toggle label={t('settings.advanced.debugLogging')} checked={settings.enableLogging} onChange={(v) => onUpdate('enableLogging', v)} />
@@ -1384,17 +1386,9 @@ function ApiTab({
     onUpdate('screenPop', { ...screenPop, ...patch })
   }
 
-  /** Socket enable is always editable; host/port/token stay developer-only. */
+  /** Socket server settings (including the enable toggle) are developer-only. */
   const updateSocket = (patch: Partial<SocketServerSettings>) => {
-    const next = { ...socketServer, ...patch }
-    if (!canEditDev) {
-      onUpdate('socketServer', {
-        ...socketServer,
-        enabled: Boolean(next.enabled),
-      })
-      return
-    }
-    onUpdate('socketServer', next)
+    onUpdate('socketServer', { ...socketServer, ...patch })
   }
 
   const updateParam = (index: number, patch: Partial<ScreenPopParam>) => {
@@ -1437,11 +1431,13 @@ function ApiTab({
     <div className="space-y-6">
       <Section title={t('settings.api.socket')}>
         <p className="text-xs text-text-muted mb-3">{t('settings.api.socketHelp')}</p>
-        <Toggle
-          label={t('settings.api.enableSocket')}
-          checked={socketServer.enabled}
-          onChange={(v) => updateSocket({ enabled: v })}
-        />
+        {canEditDev && (
+          <Toggle
+            label={t('settings.api.enableSocket')}
+            checked={socketServer.enabled}
+            onChange={(v) => updateSocket({ enabled: v })}
+          />
+        )}
         <div className="mt-3 space-y-3">
           {canEditDev && (
             <>

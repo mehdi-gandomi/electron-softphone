@@ -16,7 +16,7 @@ extraResources:
   - from: resources/icon.png
     to: icon.png
 win:
-  icon: resources/icon.png
+  icon: resources/icon.ico
   executableName: EmdadPhone
   target:
     - target: nsis

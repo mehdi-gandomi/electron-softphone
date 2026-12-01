@@ -61,6 +61,8 @@ You are already logged in with `gh`. From the repo root:
 npm run release
 ```
 
+`npm run release` primes the `winCodeSign` cache first so packaging works even when Windows blocks symlinks (no Developer Mode needed). That keeps the EmdadPhone icon embedded in the installed `.exe` and desktop shortcut.
+
 `npm run release` reads the token from `gh` automatically (even if `gh` is not on PATH in that window). You do **not** need to set `GH_TOKEN` yourself unless `gh auth login` was never run.
 
 Optional, same as before:

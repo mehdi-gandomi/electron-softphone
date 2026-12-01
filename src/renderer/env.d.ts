@@ -5,6 +5,11 @@ declare module '*.png' {
   export default src
 }
 
+declare module '*?raw' {
+  const source: string
+  export default source
+}
+
 interface ImportMetaEnv {
   readonly VITE_AUTH_API_BASE_URL?: string
 }

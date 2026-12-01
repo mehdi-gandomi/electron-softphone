@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useCallStore } from '../../stores/callStore'
 import type { CallInfo } from '../../../shared/types'
 import { applyOutputSink, normalizeDeviceId, openMicrophone } from '../../lib/audioDevices'
+import workletSource from '../../lib/pcm-capture.worklet.js?raw'
 
 /**
  * Bridges Web Audio (mic + speaker) to main-process RTP.
@@ -30,7 +31,8 @@ export function CallAudio() {
 
     let cancelled = false
     let mediaStream: MediaStream | null = null
-    let processor: ScriptProcessorNode | null = null
+    let captureNode: AudioNode | null = null
+    let workletNode: AudioWorkletNode | null = null
     let source: MediaStreamAudioSourceNode | null = null
     let volumePoll: ReturnType<typeof setInterval> | null = null
 
@@ -48,6 +50,7 @@ export function CallAudio() {
         const speaker =
           typeof settings.speakerVolume === 'number' ? settings.speakerVolume : 1
         micGainRef.current = Math.max(0, Math.min(1, mic)) * VOLUME_GAIN_MAX
+        workletNode?.port.postMessage({ gain: micGainRef.current })
         if (speakerGainRef.current) {
           speakerGainRef.current.gain.value =
             Math.max(0, Math.min(1, speaker)) * VOLUME_GAIN_MAX
@@ -62,7 +65,7 @@ export function CallAudio() {
           outputDeviceRef.current = nextOutput
         }
 
-        if (nextInput !== inputDeviceRef.current && ctxRef.current && processor) {
+        if (nextInput !== inputDeviceRef.current && ctxRef.current && captureNode) {
           inputDeviceRef.current = nextInput
           try {
             const nextStream = await openMicrophone(nextInput)
@@ -74,7 +77,7 @@ export function CallAudio() {
             mediaStream?.getTracks().forEach((track) => track.stop())
             mediaStream = nextStream
             source = ctxRef.current.createMediaStreamSource(nextStream)
-            source.connect(processor)
+            source.connect(captureNode)
           } catch (err) {
             console.error('CallAudio mic switch failed:', err)
           }
@@ -114,21 +117,49 @@ export function CallAudio() {
         }
 
         source = ctx.createMediaStreamSource(mediaStream)
-        // 2048 samples @ 48kHz ≈ 42ms; downsample to 8kHz for G.711
-        processor = ctx.createScriptProcessor(2048, 1, 1)
-        processor.onaudioprocess = (e) => {
-          if (cancelled || !callId) return
-          const input = e.inputBuffer.getChannelData(0)
-          const pcm8k = downsampleTo8k(input, ctx.sampleRate, micGainRef.current)
-          const bytes = new Uint8Array(pcm8k.buffer, pcm8k.byteOffset, pcm8k.byteLength)
-          const copy = bytes.slice().buffer
-          window.api.sip.sendAudio(callId, copy)
-        }
-        source.connect(processor)
         const mute = ctx.createGain()
         mute.gain.value = 0
-        processor.connect(mute)
         mute.connect(ctx.destination)
+
+        // AudioWorklet runs on the real-time audio thread, so minimizing the
+        // window no longer throttles the mic. A Blob URL keeps addModule
+        // same-origin under Electron's file:// renderer.
+        try {
+          const url = URL.createObjectURL(
+            new Blob([workletSource], { type: 'application/javascript' })
+          )
+          try {
+            await ctx.audioWorklet.addModule(url)
+          } finally {
+            URL.revokeObjectURL(url)
+          }
+          workletNode = new AudioWorkletNode(ctx, 'pcm-capture', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [1],
+          })
+          workletNode.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
+            if (cancelled || !callId) return
+            window.api.sip.sendAudio(callId, e.data)
+          }
+          workletNode.port.postMessage({ gain: micGainRef.current })
+          captureNode = workletNode
+        } catch (err) {
+          console.error('CallAudio AudioWorklet unavailable, using ScriptProcessor:', err)
+          const fallback = ctx.createScriptProcessor(2048, 1, 1)
+          fallback.onaudioprocess = (e) => {
+            if (cancelled || !callId) return
+            const input = e.inputBuffer.getChannelData(0)
+            const pcm8k = downsampleTo8k(input, ctx.sampleRate, micGainRef.current)
+            const bytes = new Uint8Array(pcm8k.buffer, pcm8k.byteOffset, pcm8k.byteLength)
+            window.api.sip.sendAudio(callId, bytes.slice().buffer)
+          }
+          captureNode = fallback
+        }
+        if (captureNode) {
+          source.connect(captureNode)
+          captureNode.connect(mute)
+        }
 
         window.api.sip.onAudio((data) => {
           if (cancelled || data.callId !== callId || !ctxRef.current) return
@@ -149,7 +180,8 @@ export function CallAudio() {
       cancelled = true
       if (volumePoll) clearInterval(volumePoll)
       window.api.sip.offAudio()
-      try { processor?.disconnect() } catch {}
+      try { workletNode?.port.close() } catch {}
+      try { captureNode?.disconnect() } catch {}
       try { source?.disconnect() } catch {}
       try { speakerGainRef.current?.disconnect() } catch {}
       speakerGainRef.current = null

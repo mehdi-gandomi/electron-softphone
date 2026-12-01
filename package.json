@@ -1,6 +1,6 @@
 {
   "name": "emdadphone",
-  "version": "1.0.37",
+  "version": "1.0.39",
   "description": "EmdadPhone",
   "main": "./out/main/index.js",
   "author": "EmdadPhone",
@@ -13,8 +13,8 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
-    "package": "electron-builder --win --config electron-builder.yml --publish never",
-    "package:portable": "electron-builder --win portable --config electron-builder.yml --publish never",
+    "package": "node scripts/ensure-win-code-sign.js && electron-builder --win --config electron-builder.yml --publish never",
+    "package:portable": "node scripts/ensure-win-code-sign.js && electron-builder --win portable --config electron-builder.yml --publish never",
     "hooks:install": "node scripts/install-git-hooks.js",
     "version:patch": "node scripts/bump-version.js",
     "release": "node scripts/release.js",
