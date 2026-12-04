@@ -13,7 +13,6 @@ import {
   setActiveAccount,
   resetToBuildDefaults,
   markDeveloperOverrides,
-  isLoginOriginAccount,
   clearLoginSessionCache,
 } from './store'
 import type { SipAccount, CallInfo, ScreenPopParam, ScreenPopParamSource, BlacklistAddInput } from '../shared/types'
@@ -225,11 +224,10 @@ export function initIpc(win: BrowserWindow) {
   })
 
   ipcMain.handle('accounts:remove', async (_e, id: string) => {
+    const denied = denyUnlessDeveloper()
+    if (denied) return denied
     const settings = getSettings()
-    const account = settings.accounts.find((item) => item.id === id)
-    if (account && isLoginOriginAccount(account)) {
-      return { success: false, error: 'login-account-locked' }
-    }
+    if (!settings.accounts.some((account) => account.id === id)) return { success: false }
     const wasActive = settings.activeAccountId === id || getActiveAccount()?.id === id
     if (wasActive && sipEngine) {
       try {

@@ -325,17 +325,6 @@ export function updateAccount(id: string, updates: Partial<SipAccount>): void {
 
 export function removeAccount(id: string): boolean {
   ensureLoaded()
-  const account = memory.accounts.find((a) => a.id === id)
-  if (!account) return false
-  if (isLoginOriginAccount(account)) return false
-  memory.accounts = memory.accounts.filter((a) => a.id !== id)
-  persist()
-  return true
-}
-
-/** Logout / session cleanup may drop login-provisioned accounts. */
-export function removeAccountForced(id: string): boolean {
-  ensureLoaded()
   const before = memory.accounts.length
   memory.accounts = memory.accounts.filter((a) => a.id !== id)
   if (memory.accounts.length === before) return false

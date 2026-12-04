@@ -302,7 +302,7 @@ function AccountTab({
                   >
                     {t('settings.account.edit')}
                   </button>
-                  {account.origin !== 'login' && !String(account.id).startsWith('ext-') && (
+                  {developerUnlocked && (
                     <button
                       onClick={(e) => { e.stopPropagation(); onDelete(account.id) }}
                       className="text-xs text-text-secondary hover:text-error transition-colors"
