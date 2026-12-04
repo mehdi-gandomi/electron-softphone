@@ -6,7 +6,8 @@ import { formatDate, formatDuration } from '../../lib/utils'
 type Filter = 'all' | 'missed' | 'dialed' | 'received'
 
 export function CallHistory() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const numberFormat = new Intl.NumberFormat(locale)
   const { records, getFiltered, clearAll } = useHistoryStore()
   const [filter, setFilter] = useState<Filter>('all')
   const [playingId, setPlayingId] = useState<string | null>(null)
@@ -91,13 +92,6 @@ export function CallHistory() {
     }
   }
 
-  const directionIcon = (dir: string) =>
-    dir === 'outbound' ? (
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg>
-    ) : (
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
-    )
-
   const tabs: { id: Filter; label: string; count: number }[] = [
     { id: 'all', label: t('history.all'), count: records.length },
     { id: 'missed', label: t('history.missed'), count: records.filter(r => r.result === 'missed').length },
@@ -150,10 +144,10 @@ export function CallHistory() {
             {tab.count > 0 && (
               tab.id === 'missed' ? (
                 <span className="ms-1 inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-danger text-text-inverse text-[9px] font-bold align-middle">
-                  {tab.count}
+                  {numberFormat.format(tab.count)}
                 </span>
               ) : (
-                <span className="ms-1 text-[10px] opacity-70">({tab.count})</span>
+                <span className="ms-1 text-[10px] opacity-70">({numberFormat.format(tab.count)})</span>
               )
             )}
           </button>
@@ -172,6 +166,11 @@ export function CallHistory() {
         ) : (
           filtered.map((record) => {
             const isUnknown = !record.number.trim()
+            const direction = record.direction === 'outbound' ? 'outbound' : 'inbound'
+            const name = record.name?.trim()
+            const displayName = !name || /^(caller|anonymous|unknown)$/i.test(name)
+              ? t(name?.toLowerCase() === 'caller' ? 'history.caller' : 'history.unknown')
+              : name
             return (
             <div
               key={record.id}
@@ -186,34 +185,14 @@ export function CallHistory() {
                 {resultIcon(record.result)}
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium text-text truncate">
-                    {record.name || record.number || t('history.unknown')}
-                  </span>
-                  <span className="text-text-muted">{directionIcon(record.direction)}</span>
-                  {record.result === 'missed' && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-error/15 text-error text-[9px] font-bold flex-shrink-0">
-                      {t('history.missedBadge')}
-                    </span>
-                  )}
-                  {record.result === 'busy' && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-warning/15 text-warning text-[9px] font-bold flex-shrink-0">
-                      {t('history.busyBadge')}
-                    </span>
-                  )}
-                  {/* NOTE: نشان و دکمه‌های ضبط تماس موقتاً غیرفعال شده‌اند — به کاربر نمایش داده نمی‌شوند
-                  {record.recordingPath && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-accent/15 text-accent text-[9px] font-bold flex-shrink-0">
-                      {t('history.recording')}
-                    </span>
-                  )}
-                  */}
-                </div>
-                {isUnknown ? (
-                  <p className="text-xs text-text-muted truncate">{t('history.unknown')}</p>
-                ) : (
-                  <p className="text-xs text-text-secondary font-mono truncate" dir="ltr">{record.number}</p>
+                <p className="text-sm font-medium text-text truncate" dir="auto">{displayName}</p>
+                {!isUnknown && (
+                  <p className="text-xs text-text-secondary font-mono truncate text-right ltr:text-left" dir="ltr">{record.number}</p>
                 )}
+                <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-text-secondary">
+                  <span>{t(`history.direction.${direction}`)}</span>
+                  <span>{t(`history.result.${record.result}`)}</span>
+                </div>
                 {/* NOTE: بخش پخش ضبط تماس موقتاً غیرفعال شده است
                 {record.recordingPath && (
                   <div className="flex items-center gap-2 mt-1.5">
@@ -237,10 +216,12 @@ export function CallHistory() {
                 )}
                 */}
               </div>
-              <div className="text-end flex-shrink-0">
-                <p className="text-xs text-text-muted">{formatDate(record.timestamp)}</p>
+              <div className="max-w-[42%] text-end flex-shrink-0">
+                <p className="text-xs text-text-muted">{formatDate(record.timestamp, locale)}</p>
                 {record.duration > 0 && (
-                  <p className="text-[10px] text-text-muted">{formatDuration(record.duration)}</p>
+                  <p className="text-[10px] text-text-muted">
+                    {t('history.duration')} <bdi>{formatDuration(record.duration)}</bdi>
+                  </p>
                 )}
               </div>
             </div>

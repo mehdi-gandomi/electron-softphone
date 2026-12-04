@@ -4,6 +4,10 @@ import path from 'path'
 let tray: Tray | null = null
 let quitting = false
 
+app.on('before-quit', () => {
+  quitting = true
+})
+
 /** Dev: project resources/; packaged: process.resourcesPath */
 export function getResourcePath(...segments: string[]): string {
   if (app.isPackaged) {
@@ -17,7 +21,6 @@ export function isAppQuitting(): boolean {
 }
 
 export function requestQuit() {
-  quitting = true
   destroyTray()
   app.quit()
 }

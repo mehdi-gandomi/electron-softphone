@@ -228,7 +228,7 @@ function createWindow() {
     bootTrace('tray-disabled')
   }
 
-  // Minimize to tray on close — unless Quit was requested from the tray
+  // Keep the app in the tray when only the window is closed.
   mainWindow.on('close', (e) => {
     if (isAppQuitting()) return
     if (settings.minimizeToTray && mainWindow && !mainWindow.isDestroyed()) {

@@ -1,5 +1,6 @@
 import { useEffect, useCallback, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
+import { Rocket } from 'lucide-react'
 import { useCallStore } from '../../stores/callStore'
 import { useBlacklistStore } from '../../stores/blacklistStore'
 import { useI18n } from '../../lib/i18n'
@@ -385,10 +386,7 @@ export function IncomingCall() {
                   className="w-[4.5rem] h-[4.5rem] rounded-full bg-danger hover:bg-danger-hover flex items-center justify-center transition-all duration-200 glow-error active:scale-90"
                   aria-label={t('incoming.reject')}
                 >
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="text-text-inverse">
-                    <path d="M10.68 13.31a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 24 20.92v3a2 2 0 0 1-8.63-3.07"/>
-                    <line x1="1" y1="1" x2="23" y2="23" />
-                  </svg>
+                  <Rocket size={28} strokeWidth={2.2} className="text-text-inverse" aria-hidden="true" />
                 </button>
                 <span className="text-xs font-medium text-error">{t('incoming.reject')}</span>
               </div>

@@ -2,12 +2,9 @@ import { useEffect, useState } from 'react'
 import { LoginGate } from '../auth/LoginGate'
 import { ExtensionPicker } from '../auth/ExtensionPicker'
 import { useI18n } from '../../lib/i18n'
-import { formatApiDateTimeFa } from '../../lib/persianDate'
-import { nationalCodesEqual } from '../../../shared/nationalCode'
 import type {
   AuthSession,
   ExtensionInfo,
-  LatestShiftLookup,
   UserAccessState,
   UserProfile,
 } from '../../../shared/types'
@@ -53,16 +50,13 @@ export function ProfilePanel({
   const [logoutNotes, setLogoutNotes] = useState('')
   const [sendSms, setSendSms] = useState(true)
   const [sendDefinedSms, setSendDefinedSms] = useState(false)
-  const [latestShiftLookup, setLatestShiftLookup] = useState<LatestShiftLookup | null>(null)
   const [authSession, setAuthSession] = useState<AuthSession | null>(null)
 
   useEffect(() => {
     window.api.settings.get().then((settings) => {
       const value = settings as {
-        latestShiftLookup?: LatestShiftLookup | null
         authSession?: AuthSession | null
       }
-      setLatestShiftLookup(value.latestShiftLookup || null)
       setAuthSession(value.authSession || null)
     })
   }, [userAccess.status, userAccess.profile?.nationalCode])
@@ -179,20 +173,11 @@ export function ProfilePanel({
             <h1 className="text-xl font-bold text-text truncate">
               {profile.firstName} {profile.lastName}
             </h1>
-            <p className="text-sm text-text-secondary truncate">{profile.position}</p>
           </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 text-sm">
           <ProfileRow label={t('auth.nationalCode')} value={profile.nationalCode} mono />
-          <ProfileRow label={t('auth.firstName')} value={profile.firstName} />
-          <ProfileRow label={t('auth.lastName')} value={profile.lastName} />
-          <ProfileRow label={t('auth.position')} value={profile.position} />
-          <ProfileRow label={t('auth.shiftType')} value={profile.shiftHour} />
-          <ProfileRow label={t('auth.startDateTime')} value={formatApiDateTimeFa(profile.startDateTime)} />
-          <ProfileRow label={t('auth.endDateTime')} value={formatApiDateTimeFa(profile.endDateTime)} />
-          <ProfileRow label={t('auth.selectedProvince')} value={selectedExtension?.province || ''} />
-          <ProfileRow label={t('auth.selectedExtension')} value={selectedExtension?.extension || ''} mono />
         </div>
 
         {canChangeExtension && onOpenExtensionPicker && (
@@ -209,55 +194,11 @@ export function ProfilePanel({
 
         {authSession && (
           <div className="mt-5 rounded-3xl border border-secondary/20 bg-secondary/5 p-4">
-            <div className="flex items-center justify-between gap-3 mb-3">
-              <div>
-                <h2 className="text-sm font-bold text-text">{t('auth.loginStoredTitle')}</h2>
-                <p className="text-xs text-text-secondary mt-1">
-                  {authSession.message || t('auth.loginStoredHelp')}
-                </p>
-              </div>
-              <div className="text-[10px] text-text-muted" dir="ltr">
-                {new Date(authSession.loggedInAt).toLocaleString()}
-              </div>
-            </div>
-
             <div className="grid grid-cols-1 gap-2 text-sm">
-              <ProfileRow label={t('auth.fullName')} value={authSession.member.fullName || authSession.user.name} />
               <ProfileRow label={t('auth.username')} value={authSession.user.username} mono />
               <ProfileRow label={t('auth.mobile')} value={authSession.user.mobile || ''} mono />
               <ProfileRow label={t('auth.email')} value={authSession.user.email || ''} />
-              <ProfileRow label={t('auth.reliefLevel')} value={authSession.member.reliefLevel || ''} />
               <ProfileRow label={t('auth.memberId')} value={String(authSession.member.id || '')} mono />
-            </div>
-          </div>
-        )}
-
-        {latestShiftLookup &&
-          nationalCodesEqual(latestShiftLookup.profile.nationalCode, profile.nationalCode) && (
-          <div className="mt-5 rounded-3xl border border-primary/20 bg-primary/5 p-4">
-            <div className="flex items-center justify-between gap-3 mb-3">
-              <div>
-                <h2 className="text-sm font-bold text-text">{t('auth.shiftStoredTitle')}</h2>
-                <p className="text-xs text-text-secondary mt-1">
-                  {latestShiftLookup.isOnShift
-                    ? t('auth.shiftStoredAvailable')
-                    : latestShiftLookup.hasShift
-                      ? t('auth.outsideShift')
-                      : t('auth.noShiftToday')}
-                </p>
-              </div>
-              <div className="text-[10px] text-text-muted" dir="ltr">
-                {new Date(latestShiftLookup.fetchedAt).toLocaleString()}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 text-sm">
-              <ProfileRow label={t('auth.position')} value={latestShiftLookup.profile.position} />
-              <ProfileRow label={t('auth.province')} value={latestShiftLookup.profile.provinceTitle || ''} />
-              <ProfileRow label={t('auth.location')} value={latestShiftLookup.profile.branchTitle || ''} />
-              <ProfileRow label={t('auth.shiftType')} value={latestShiftLookup.profile.shiftHour} />
-              <ProfileRow label={t('auth.startDateTime')} value={formatApiDateTimeFa(latestShiftLookup.profile.startDateTime)} />
-              <ProfileRow label={t('auth.endDateTime')} value={formatApiDateTimeFa(latestShiftLookup.profile.endDateTime)} />
             </div>
           </div>
         )}

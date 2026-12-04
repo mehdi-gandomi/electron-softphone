@@ -206,6 +206,7 @@ export function initIpc(win: BrowserWindow) {
   ipcMain.handle('accounts:list', () => getSettings().accounts)
 
   ipcMain.handle('accounts:add', (_e, account: SipAccount) => {
+    if (account.origin !== 'login' && !developerSessionUnlocked) return false
     addAccount({
       ...account,
       origin: account.origin === 'login' ? 'login' : 'manual',

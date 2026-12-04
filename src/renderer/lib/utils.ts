@@ -12,22 +12,22 @@ export function formatDuration(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
-export function formatTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+export function formatTime(ts: number, locale?: string): string {
+  return new Date(ts).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
 }
 
-export function formatDate(ts: number): string {
+export function formatDate(ts: number, locale: 'fa' | 'en' = 'en'): string {
   const d = new Date(ts)
   const now = new Date()
   if (d.toDateString() === now.toDateString()) {
-    return 'Today ' + formatTime(ts)
+    return (locale === 'fa' ? 'امروز ' : 'Today ') + formatTime(ts, locale)
   }
   const yesterday = new Date(now)
   yesterday.setDate(yesterday.getDate() - 1)
   if (d.toDateString() === yesterday.toDateString()) {
-    return 'Yesterday ' + formatTime(ts)
+    return (locale === 'fa' ? 'دیروز ' : 'Yesterday ') + formatTime(ts, locale)
   }
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + formatTime(ts)
+  return d.toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' }) + ' ' + formatTime(ts, locale)
 }
 
 export function formatNumber(num: string): string {

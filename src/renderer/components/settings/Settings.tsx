@@ -82,7 +82,7 @@ export function Settings() {
       await window.api.accounts.update(account.id, account)
       setAccounts(accounts.map(a => a.id === account.id ? account : a))
     } else {
-      await window.api.accounts.add(account)
+      if (!developerUnlocked || !await window.api.accounts.add(account)) return
       setAccounts([...accounts, account])
     }
     await window.api.accounts.setActive(account.id)
@@ -157,6 +157,7 @@ export function Settings() {
         {tab === 'account' && (
           <AccountTab
             accounts={accounts}
+            developerUnlocked={developerUnlocked}
             activeAccountId={activeAccountId}
             onSelect={selectAccount}
             onSave={saveAccount}
@@ -201,6 +202,7 @@ export function Settings() {
 
 function AccountTab({
   accounts,
+  developerUnlocked,
   activeAccountId,
   onSelect,
   onSave,
@@ -209,6 +211,7 @@ function AccountTab({
   onUnregister,
 }: {
   accounts: SipAccount[]
+  developerUnlocked: boolean
   activeAccountId: string
   onSelect: (id: string) => void
   onSave: (account: SipAccount) => void
@@ -314,15 +317,17 @@ function AccountTab({
         })}
       </div>
 
-      <button
-        onClick={() => { setEditing(null); setShowNew(true) }}
-        className="w-full p-3 rounded-xl border border-dashed border-border hover:border-accent/50 text-sm text-text-secondary hover:text-accent transition-all duration-150"
-      >
-        {t('settings.account.add')}
-      </button>
+      {developerUnlocked && (
+        <button
+          onClick={() => { setEditing(null); setShowNew(true) }}
+          className="w-full p-3 rounded-xl border border-dashed border-border hover:border-accent/50 text-sm text-text-secondary hover:text-accent transition-all duration-150"
+        >
+          {t('settings.account.add')}
+        </button>
+      )}
 
       {/* Edit form */}
-      {(editing || showNew) && (
+      {(editing || (developerUnlocked && showNew)) && (
         <AccountForm
           account={editing || emptyAccount}
           onSave={handleSave}
@@ -1070,7 +1075,9 @@ function AdvancedTab({
       </Section>
 
       <Section title={t('settings.advanced.behavior')}>
-        <Toggle label={t('settings.advanced.dnd')} checked={settings.dndEnabled} onChange={(v) => onUpdate('dndEnabled', v)} />
+        {developerUnlocked && (
+          <Toggle label={t('settings.advanced.dnd')} checked={settings.dndEnabled} onChange={(v) => onUpdate('dndEnabled', v)} />
+        )}
         {developerUnlocked && (
           <Toggle label={t('settings.advanced.blacklist')} checked={settings.blacklistEnabled} onChange={(v) => onUpdate('blacklistEnabled', v)} />
         )}

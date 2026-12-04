@@ -225,6 +225,8 @@ export function initUpdater(win: BrowserWindow): void {
 }
 
 export async function checkForAppUpdate(): Promise<UpdaterStatus> {
+  if (status.state === 'ready' || status.state === 'downloading') return getUpdaterStatus()
+
   status.state = 'checking'
   status.error = null
   status.progress = 0
