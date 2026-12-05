@@ -265,6 +265,14 @@ export function initIpc(win: BrowserWindow) {
       }
 
       if (sipEngine.isRegistered()) {
+        win.webContents.send('sip:registration-status', { status: 'registered', expires: 0 })
+        for (const call of sipEngine.getActiveCalls()) {
+          if (call.state === 'incoming') {
+            win.webContents.send('sip:incoming-call', call)
+          } else {
+            win.webContents.send('sip:call-state', { callId: call.id, state: call.state, call })
+          }
+        }
         return { success: true }
       }
 

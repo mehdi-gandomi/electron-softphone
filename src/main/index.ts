@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, session, systemPreferences } from 'electron'
+import { app, BrowserWindow, crashReporter, globalShortcut, ipcMain, session, systemPreferences } from 'electron'
 import path from 'path'
 import { initIpc, stopSipEngine } from './ipc'
 import { createTray, destroyTray, isAppQuitting, getResourcePath } from './tray'
@@ -84,6 +84,12 @@ bootTrace('single-instance-lock', gotTheLock ? 'acquired' : 'denied - another in
 if (!gotTheLock) {
   app.exit(0)
 } else {
+  try {
+    crashReporter.start({ uploadToServer: false })
+    bootTrace('local-crash-dumps', app.getPath('crashDumps'))
+  } catch (err) {
+    bootTraceError('local-crash-dumps', err)
+  }
   app.on('second-instance', () => {
     bootTrace('second-instance')
     showExistingWindow()
@@ -161,13 +167,31 @@ function createWindow() {
         new Error(`code=${code} desc=${description} mainFrame=${isMainFrame} url=${validatedUrl}`)
       )
   )
-  wc.on('render-process-gone', (_event, details) =>
+  let lastRendererRecovery: number | undefined
+  wc.on('render-process-gone', (_event, details) => {
+    const error = new Error(`reason=${details.reason} exitCode=${details.exitCode}`)
+    if (isAppQuitting()) {
+      bootTraceError('render-process-gone during shutdown', error)
+      return
+    }
+    const now = Date.now()
+    if (bootWindowShown && (lastRendererRecovery === undefined || now - lastRendererRecovery >= 60_000)) {
+      lastRendererRecovery = now
+      bootTraceError('render-process-gone', error)
+      // Let Chromium finish tearing down the crashed renderer before navigating.
+      setImmediate(() => {
+        if (isAppQuitting() || wc.isDestroyed()) return
+        bootTrace('renderer-recovery-reload')
+        wc.reload()
+      })
+      return
+    }
     bootTraceFatal(
       'render-process-gone',
-      new Error(`reason=${details.reason} exitCode=${details.exitCode}`),
+      error,
       'صفحهٔ برنامه به‌طور غیرمنتظره بسته شد.'
     )
-  )
+  })
   wc.on('unresponsive', () => bootTraceError('renderer-unresponsive', new Error('renderer stopped responding')))
   wc.on('responsive', () => bootTrace('renderer-responsive'))
   wc.on('console-message', (_event, level, message, line, sourceId) => {
