@@ -680,6 +680,11 @@ export class SipEngine extends EventEmitter {
     call.codec = chosen
     call.localRtpPort = this.localRtpPort
     await this.startMedia(callId, call)
+    if (this.activeCalls.get(callId) !== call || call.state === 'ended') {
+      this.stopMedia(callId)
+      addLog('info', `Cannot answer ${callId}: call ended while preparing media`)
+      throw new Error('Call ended before it could be answered')
+    }
     this.localRtpPort = call.localRtpPort
     const sdp = buildSdp(this.localIp, call.localRtpPort, codecs)
     addLog('info', `Answering call ${callId} codec=${chosen} rtp=${this.localIp}:${call.localRtpPort}`)
@@ -741,9 +746,22 @@ export class SipEngine extends EventEmitter {
     })
 
     this.inboundOk.set(callId, msg)
-    addLog('info', `Sending 200 OK to ${sendHost}:${sendPort} (cseq=${cseqInvite})`)
-    await this.transport.send(msg, sendHost, sendPort)
-    this.startOkRetransmit(callId, sendHost, sendPort)
+    addLog('info', `Sending 200 OK for ${callId} to ${sendHost}:${sendPort} (cseq=${cseqInvite})`)
+    try {
+      await this.transport.send(msg, sendHost, sendPort)
+    } catch (err) {
+      if (this.inboundOk.get(callId) === msg) {
+        this.inboundOk.delete(callId)
+        this.inboundDialog.delete(callId)
+        call.state = 'incoming'
+        delete call.answerTime
+        delete marks.answerAt
+        this.stopMedia(callId)
+      }
+      throw err
+    }
+    if (this.inboundOk.get(callId) !== msg) throw new Error('Call ended while sending SIP answer')
+    if (!marks.ackAt) this.startOkRetransmit(callId, sendHost, sendPort)
     this.emitCallState(callId, 'active')
   }
 

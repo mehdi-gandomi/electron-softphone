@@ -26,21 +26,24 @@ sipLogEvents.setMaxListeners(10)
 
 const MAX_LOG = 2000
 
+export function formatSipLogEntry({ timestamp, direction, message, raw }: (typeof sipLogBuffer)[number]) {
+  const tag = direction === 'sent' ? '>>>' : direction === 'recv' ? '<<<' : direction === 'error' ? '!!!' : '---'
+  return `[${new Date(timestamp).toISOString()}] ${tag} ${message}${raw ? `\n${raw}\n` : ''}`
+}
+
 export function addLog(direction: 'sent' | 'recv' | 'error' | 'info', message: string, raw?: string) {
   const entry = { timestamp: Date.now(), direction, message, raw }
   sipLogBuffer.push(entry)
   if (sipLogBuffer.length > MAX_LOG) sipLogBuffer.shift()
   sipLogEvents.emit('entry', entry)
   const tag = direction === 'sent' ? '>>>' : direction === 'recv' ? '<<<' : direction === 'error' ? '!!!' : '---'
-  const time = new Date(entry.timestamp).toISOString()
-  const line = `[${time}] ${tag} ${message}${raw ? `\n${raw}\n` : ''}`
   if (direction === 'error') {
     console.error(`[SIP ${tag}] ${message}`, raw || '')
   } else {
     console.log(`[SIP ${tag}] ${message}`)
   }
   try {
-    appendSipLogLine(line, { force: direction === 'error' })
+    appendSipLogLine(formatSipLogEntry(entry), { force: direction === 'error' })
   } catch {}
 }
 

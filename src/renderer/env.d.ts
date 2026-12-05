@@ -160,7 +160,7 @@ declare global {
         writeText: (text: string) => Promise<boolean>
       }
       debug: {
-        saveLog: (text: string) => Promise<{ success: boolean; path?: string; error?: string }>
+        saveLog: () => Promise<{ success: boolean; path?: string; error?: string }>
         openLogsFolder: () => Promise<{ success: boolean; path?: string }>
         getLogFilePath: () => Promise<string>
         emulateIncomingCall: (payload?: {

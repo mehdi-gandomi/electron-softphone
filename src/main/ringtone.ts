@@ -74,9 +74,9 @@ export function appendSipLogLine(line: string, opts?: { force?: boolean }): void
   } catch {}
 }
 
-export function readDecryptedSipLog(filePath: string): string {
+export function readDecryptedSipLog(filePath: string): string[] {
   try {
-    if (!filePath || !fs.existsSync(filePath)) return ''
+    if (!filePath || !fs.existsSync(filePath)) return []
     const text = fs.readFileSync(filePath, 'utf8')
     return text
       .split(/\r?\n/)
@@ -88,9 +88,8 @@ export function readDecryptedSipLog(filePath: string): string {
           return row
         }
       })
-      .join('\n')
   } catch {
-    return ''
+    return []
   }
 }
 

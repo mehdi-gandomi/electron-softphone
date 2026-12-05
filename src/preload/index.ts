@@ -153,7 +153,7 @@ export interface ElectronAPI {
   }
 
   debug: {
-    saveLog: (text: string) => Promise<{ success: boolean; path?: string; error?: string }>
+    saveLog: () => Promise<{ success: boolean; path?: string; error?: string }>
     openLogsFolder: () => Promise<{ success: boolean; path?: string }>
     getLogFilePath: () => Promise<string>
     emulateIncomingCall: (payload?: {
@@ -387,7 +387,7 @@ const api: ElectronAPI = {
   },
 
   debug: {
-    saveLog: (text) => ipcRenderer.invoke('debug:save-log', text),
+    saveLog: () => ipcRenderer.invoke('debug:save-log'),
     openLogsFolder: () => ipcRenderer.invoke('debug:open-logs-folder'),
     getLogFilePath: () => ipcRenderer.invoke('debug:get-log-file-path'),
     emulateIncomingCall: (payload) =>

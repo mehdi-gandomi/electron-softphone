@@ -194,8 +194,7 @@ export function DebugLog() {
   }
 
   const handleSave = async () => {
-    const text = logsToText(logs)
-    const result = await window.api.debug.saveLog(text)
+    const result = await window.api.debug.saveLog()
     if (result.success && result.path) {
       setSaveMsg(t('debug.saved', { path: result.path }))
     } else if (result.error && result.error !== 'Cancelled') {

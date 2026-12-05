@@ -1,7 +1,7 @@
 import { ipcMain, BrowserWindow, shell } from 'electron'
 import { SipEngine } from './sip/engine'
 import { applyProxySettings } from './proxy'
-import { sipLogBuffer, sipLogEvents, addLog } from './sip/transport'
+import { sipLogBuffer, sipLogEvents, addLog, formatSipLogEntry } from './sip/transport'
 import {
   getSettings,
   getSettingsForRenderer,
@@ -449,11 +449,18 @@ export function initIpc(win: BrowserWindow) {
     return writeClipboard(String(text || ''))
   })
 
-  ipcMain.handle('debug:save-log', async (_e, text: string) => {
+  ipcMain.handle('debug:save-log', async () => {
     const denied = denyUnlessDeveloper()
     if (denied) return denied
-    const fromDisk = readDecryptedSipLog(getTodayLogPath())
-    const payload = fromDisk.trim() ? fromDisk : String(text || '')
+    const current = sipLogBuffer.map(formatSipLogEntry)
+    const currentEntries = new Set(current)
+    const earlier = readDecryptedSipLog(getTodayLogPath()).filter((line) => !currentEntries.has(line))
+    const boot = readBootTraceTail(Infinity).lines
+    const sections = [
+      ['Boot trace', boot],
+      ['SIP and application logs', [...earlier, ...current].sort((a, b) => a.slice(0, 25).localeCompare(b.slice(0, 25)))],
+    ] as const
+    const payload = sections.map(([title, lines]) => `=== ${title} ===\n${lines.join('\n')}`).join('\n\n')
     return saveLogToFile(payload, mainWindow)
   })
 
