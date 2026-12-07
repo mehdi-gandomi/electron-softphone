@@ -79,8 +79,10 @@ export class AudioSession extends EventEmitter {
 
       const onListen = () => {
         this.running = true
-        // Pace captured audio into 20 ms RTP frames.
-        this.sendTimer = setInterval(() => this.flushFrame(), 20)
+        if (this.config.audioJitterBuffer) {
+          // Opt-in mode: pace captured audio into 20 ms RTP frames.
+          this.sendTimer = setInterval(() => this.flushFrame(), 20)
+        }
         this.emit('started')
         resolve()
       }
@@ -126,6 +128,13 @@ export class AudioSession extends EventEmitter {
   /** Int16LE @ 8 kHz PCM from the renderer — buffered, sent by flushFrame(). */
   sendAudio(pcmData: Buffer) {
     if (!this.socket || !this.running || this.sendingPaused || pcmData.length === 0) return
+
+    // Default mode keeps the 1.0.38 behavior: each captured chunk is sent
+    // immediately instead of waiting for the pacing queue.
+    if (!this.config.audioJitterBuffer) {
+      this.sendFrame(pcmData)
+      return
+    }
 
     this.pcmQueue = this.pcmQueue.length
       ? Buffer.concat([this.pcmQueue, pcmData])
