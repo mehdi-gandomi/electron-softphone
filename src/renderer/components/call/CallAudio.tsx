@@ -92,6 +92,7 @@ export function CallAudio() {
         const initial = (await window.api.settings.get()) as {
           inputDevice?: string
           outputDevice?: string
+          audioJitterBuffer?: boolean
         }
         if (cancelled) return
         inputDeviceRef.current = normalizeDeviceId(initial.inputDevice)
@@ -163,7 +164,7 @@ export function CallAudio() {
 
         window.api.sip.onAudio((data) => {
           if (cancelled || data.callId !== callId || !ctxRef.current) return
-          playPcm(ctxRef.current, data.pcm, playTimeRef, speakerGainRef.current)
+          playPcm(ctxRef.current, data.pcm, playTimeRef, speakerGainRef.current, initial.audioJitterBuffer === true)
         })
 
         volumePoll = setInterval(() => {
@@ -214,7 +215,8 @@ function playPcm(
   ctx: AudioContext,
   pcm: ArrayBuffer | Uint8Array,
   playTimeRef: { current: number },
-  speakerGain: GainNode | null
+  speakerGain: GainNode | null,
+  audioJitterBuffer: boolean
 ) {
   const buf =
     pcm instanceof ArrayBuffer
@@ -238,7 +240,10 @@ function playPcm(
   else src.connect(ctx.destination)
 
   const now = ctx.currentTime
-  const startAt = Math.max(now + 0.02, playTimeRef.current)
+  // Keep queued frames contiguous. Rebuild the jitter cushion only after a gap.
+  const startAt = audioJitterBuffer
+    ? (playTimeRef.current > now ? playTimeRef.current : now + 0.06)
+    : Math.max(now + 0.02, playTimeRef.current)
   src.start(startAt)
   playTimeRef.current = startAt + audioBuf.duration
 }

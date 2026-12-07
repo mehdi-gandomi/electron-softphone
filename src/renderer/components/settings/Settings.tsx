@@ -1241,6 +1241,12 @@ function AdvancedTab({
         {developerUnlocked ? (
           <div className="space-y-3">
             <p className="text-xs text-success font-medium">{t('settings.advanced.devUnlocked')}</p>
+            <Toggle
+              label={t('settings.advanced.audioJitterBuffer')}
+              checked={settings.audioJitterBuffer === true}
+              onChange={(v) => onUpdate('audioJitterBuffer', v)}
+            />
+            <p className="text-[11px] text-text-muted">{t('settings.advanced.audioJitterBufferHelp')}</p>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={handleLock} className="btn-secondary text-xs py-1.5 px-3">
                 {t('settings.advanced.devLock')}

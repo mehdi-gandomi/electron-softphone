@@ -153,6 +153,9 @@ export function initIpc(win: BrowserWindow) {
     if (key === 'recordingPath' && !developerSessionUnlocked) {
       return false
     }
+    if (key === 'audioJitterBuffer' && (!developerSessionUnlocked || typeof value !== 'boolean')) {
+      return false
+    }
     setSetting(key as never, value as never)
     if (key === 'proxy') {
       await applyProxySettings(value as never)

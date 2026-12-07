@@ -222,6 +222,7 @@ export interface AppSettings {
   ringtonePreset: string
   ringtoneVolume: number
   micVolume: number
+  audioJitterBuffer: boolean
   speakerVolume: number
   inputDevice: string
   outputDevice: string

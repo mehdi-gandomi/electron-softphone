@@ -34,6 +34,7 @@ const defaults: AppSettings = {
   ringtonePreset: 'classic',
   ringtoneVolume: 0.7,
   micVolume: 1,
+  audioJitterBuffer: false,
   speakerVolume: 1,
   inputDevice: '',
   outputDevice: '',

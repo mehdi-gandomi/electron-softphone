@@ -7,6 +7,7 @@ import dgram from 'dgram'
 
 /** G.711 frame: 20 ms @ 8 kHz = 160 samples = 320 bytes (matches a=ptime:20). */
 const FRAME_BYTES = 320
+const START_QUEUE_BYTES = FRAME_BYTES * 3
 /** Cap the queue at 200 ms so a stalled renderer can't build up latency. */
 const MAX_QUEUE_BYTES = FRAME_BYTES * 10
 
@@ -15,6 +16,7 @@ export interface AudioSessionConfig {
   localAddress?: string
   remoteAddress: string
   remotePort: number
+  audioJitterBuffer?: boolean
   codec: Codec
   ssrc: number
 }
@@ -48,6 +50,7 @@ export class AudioSession extends EventEmitter {
   private lastTxAt = 0
   private firstRxEmitted = false
   private pcmQueue = Buffer.alloc(0)
+  private buffering = true
   private sendTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(config: AudioSessionConfig) {
@@ -76,8 +79,7 @@ export class AudioSession extends EventEmitter {
 
       const onListen = () => {
         this.running = true
-        // Renderer chunks are ~42 ms long; pace them into standards-compliant
-        // 20 ms RTP frames so the PBX jitter buffer sees a steady media clock.
+        // Pace captured audio into 20 ms RTP frames.
         this.sendTimer = setInterval(() => this.flushFrame(), 20)
         this.emit('started')
         resolve()
@@ -105,6 +107,7 @@ export class AudioSession extends EventEmitter {
       this.sendTimer = null
     }
     this.pcmQueue = Buffer.alloc(0)
+    this.buffering = true
     if (this.socket) {
       this.socket.close()
       this.socket = null
@@ -114,7 +117,10 @@ export class AudioSession extends EventEmitter {
 
   setSendingPaused(paused: boolean) {
     this.sendingPaused = paused
-    if (paused) this.pcmQueue = Buffer.alloc(0)
+    if (paused) {
+      this.pcmQueue = Buffer.alloc(0)
+      this.buffering = true
+    }
   }
 
   /** Int16LE @ 8 kHz PCM from the renderer — buffered, sent by flushFrame(). */
@@ -129,12 +135,16 @@ export class AudioSession extends EventEmitter {
     }
   }
 
-  /** One 20 ms frame per tick. Never pad with silence: a short queue means
-   *  the capture stalled, and a fake frame would desync the media clock. */
+  /** Refill after an underrun so brief capture delays don't cause repeated gaps. */
   private flushFrame() {
     if (!this.socket || !this.running || this.sendingPaused) return
-    if (this.pcmQueue.length < FRAME_BYTES) return
+    if (this.pcmQueue.length < FRAME_BYTES) {
+      this.buffering = true
+      return
+    }
+    if (this.config.audioJitterBuffer && this.buffering && this.pcmQueue.length < START_QUEUE_BYTES) return
 
+    this.buffering = false
     const frame = this.pcmQueue.subarray(0, FRAME_BYTES)
     this.pcmQueue = this.pcmQueue.subarray(FRAME_BYTES)
     this.sendFrame(frame)

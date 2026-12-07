@@ -1249,6 +1249,7 @@ export class SipEngine extends EventEmitter {
       localAddress: this.localIp,
       remoteAddress: call.remoteRtpAddress,
       remotePort: call.remoteRtpPort,
+      audioJitterBuffer: getSettings().audioJitterBuffer === true,
       codec,
       ssrc: (Math.random() * 0xffffffff) >>> 0,
     })
